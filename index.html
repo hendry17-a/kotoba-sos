@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kotoba SOS — Kamus & Translate Offline JP · EN · ID</title>
+  <meta name="description" content="Kamus offline, Kanji, Phrasebook Darurat, dan Translator Bahasa Jepang, Inggris, dan Indonesia untuk iPhone tanpa sinyal." />
+
+  <!-- iOS PWA Meta Tags -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Kotoba SOS" />
+  <meta name="theme-color" content="#C83E2B" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sticky Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true">言</div>
+        <div>
+          <h1 class="brand-title">Kotoba SOS</h1>
+          <span class="brand-sub">Offline JP · EN · ID</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <div id="networkStatus" class="status-chip" title="Status koneksi & offline">
+          <span class="status-dot"></span>
+          <span id="networkLabel">Siap Offline</span>
+        </div>
+        <button id="themeToggle" class="icon-btn" type="button" aria-label="Ganti mode terang atau gelap" title="Mode Gelap/Terang">
+          <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main View -->
+    <main class="main-content">
+
+      <!-- ================================================================
+           TAB 1: TERJEMAH (OFFLINE TRANSLATOR)
+           ================================================================ -->
+      <section id="tab-translate" class="tab-panel active" aria-label="Terjemahan Offline">
+        <div class="card translator-box">
+          <div class="lang-bar">
+            <span class="section-label" style="margin:0;">Bahasa Input</span>
+            <div class="lang-group" role="group" aria-label="Pilih bahasa sumber">
+              <button class="lang-pill active" data-lang="auto" type="button">Auto</button>
+              <button class="lang-pill" data-lang="id" type="button">ID</button>
+              <button class="lang-pill" data-lang="en" type="button">EN</button>
+              <button class="lang-pill" data-lang="jp" type="button">日本語</button>
+            </div>
+          </div>
+
+          <textarea
+            id="translateInput"
+            class="input-area"
+            placeholder="Ketik kalimat atau kata dalam Indonesia, English, 日本語, atau Romaji...&#10;Contoh: Di mana apotek? / Saya alergi udang / I lost my passport"
+            autocomplete="off"
+            autocorrect="off"
+          ></textarea>
+
+          <div class="input-actions">
+            <button id="clearTranslateBtn" class="btn btn-sm" type="button">Hapus</button>
+            <button id="runTranslateBtn" class="btn btn-primary" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+              Terjemahkan Offline
+            </button>
+          </div>
+
+          <div>
+            <p class="section-label">Coba Cepat</p>
+            <div class="quick-chips" id="quickPrompts">
+              <button type="button" class="quick-chip" data-text="Di mana rumah sakit terdekat?">Di mana rumah sakit?</button>
+              <button type="button" class="quick-chip" data-text="Saya tidak bisa makan daging babi">Tanpa daging babi</button>
+              <button type="button" class="quick-chip" data-text="Saya alergi udang">Alergi udang</button>
+              <button type="button" class="quick-chip" data-text="I lost my passport">Lost passport</button>
+              <button type="button" class="quick-chip" data-text="駅はどこですか？">駅はどこですか？</button>
+              <button type="button" class="quick-chip" data-text="Berapa harga payung?">Berapa harga payung?</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Translation Output -->
+        <div id="translateOutput" class="card" style="display:none;"></div>
+
+        <!-- Recent History -->
+        <div id="historySection" class="card-subtle" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="section-label" style="margin:0;">Riwayat Terakhir</span>
+            <button id="clearHistoryBtn" class="btn btn-sm btn-ghost" type="button">Bersihkan</button>
+          </div>
+          <div id="historyList" class="quick-chips"></div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           TAB 2: KAMUS, KANJI & KANA
+           ================================================================ -->
+      <section id="tab-dict" class="tab-panel" aria-label="Kamus dan Kanji">
+        <div class="segmented" role="tablist">
+          <button class="seg-btn active" data-sub="vocab" type="button">Kosakata</button>
+          <button class="seg-btn" data-sub="kanji" type="button">Kanji</button>
+          <button class="seg-btn" data-sub="kana" type="button">Kana &amp; Romaji</button>
+        </div>
+
+        <!-- Sub: Vocab & Kanji Search -->
+        <div id="dictSearchControls" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="search-wrap">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="dictSearch" class="search-input" type="search" placeholder="Cari Indonesia, English, Romaji, Kana, atau Kanji..." autocomplete="off" />
+            <button id="dictSearchClear" class="search-clear" type="button" aria-label="Hapus pencarian">&times;</button>
+          </div>
+
+          <div class="pill-row" id="jlptFilters">
+            <button class="pill active" data-jlpt="ALL" type="button">Semua</button>
+            <button class="pill" data-jlpt="N5" type="button">JLPT N5</button>
+            <button class="pill" data-jlpt="N4" type="button">JLPT N4</button>
+            <button class="pill" data-jlpt="N3" type="button">JLPT N3</button>
+            <button class="pill" data-jlpt="Travel" type="button">Travel</button>
+          </div>
+        </div>
+
+        <div id="vocabView" class="list-stack"></div>
+
+        <div id="kanjiView" style="display:none;flex-direction:column;gap:12px;">
+          <div id="kanjiDetailSlot"></div>
+          <div id="kanjiGrid" class="kanji-grid"></div>
+        </div>
+
+        <div id="kanaView" style="display:none;flex-direction:column;gap:14px;">
+          <div class="card">
+            <p class="section-label">Konverter Romaji ↔ Hiragana ↔ Katakana</p>
+            <input id="kanaConvertInput" class="search-input" style="padding:0 14px;" type="text" placeholder="Ketik Romaji (mis. arigatou, shinkansen) atau Kana..." />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+              <div class="card-subtle" style="padding:10px 12px;">
+                <div class="lang-tag">Hiragana</div>
+                <div id="outHira" style="font-family:var(--font-jp);font-size:19px;font-weight:700;margin-top:2px;">—</div>
+              </div>
+              <div class="card-subtle" style="padding:10px 12px;">
+                <div class="lang-tag">Katakana</div>
+                <div id="outKata" style="font-family:var(--font-jp);font-size:19px;font-weight:700;margin-top:2px;">—</div>
+              </div>
+            </div>
+            <div class="card-subtle" style="padding:10px 12px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div>
+                <div class="lang-tag">Romaji</div>
+                <div id="outRom" style="font-size:15px;font-weight:600;margin-top:2px;">—</div>
+              </div>
+              <button id="speakKanaBtn" class="btn btn-sm" type="button">🔊 Dengarkan</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <p class="section-label" style="margin:0;">Tabel Suara Kana (Ketuk untuk dengar)</p>
+              <div class="lang-group">
+                <button class="lang-pill active" id="btnShowHira" type="button">ひらがな</button>
+                <button class="lang-pill" id="btnShowKata" type="button">カタカナ</button>
+              </div>
+            </div>
+            <div id="kanaChartGrid" class="kana-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================
+           TAB 3: DARURAT (SOS PHRASEBOOK)
+           ================================================================ -->
+      <section id="tab-sos" class="tab-panel" aria-label="Phrasebook Darurat">
+        <div class="sos-banner">
+          <h2>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            Mode Darurat Jepang (Offline)
+          </h2>
+          <div class="sos-numbers">
+            <a class="sos-num-card" href="tel:110">
+              <span>Polisi</span>
+              <strong>110</strong>
+            </a>
+            <a class="sos-num-card" href="tel:119">
+              <span>Ambulans / Damkar</span>
+              <strong>119</strong>
+            </a>
+          </div>
+          <div style="font-size:12.5px;opacity:0.92;">
+            Ketuk <strong>Tunjukkan Layar</strong> pada frasa mana pun untuk menampilkan huruf besar ke orang lokal.
+          </div>
+        </div>
+
+        <div class="pill-row" id="sosCatFilters">
+          <button class="pill active-red" data-cat="ALL" type="button">Semua</button>
+          <button class="pill" data-cat="sos" type="button">SOS</button>
+          <button class="pill" data-cat="medis" type="button">Medis</button>
+          <button class="pill" data-cat="transport" type="button">Transport</button>
+          <button class="pill" data-cat="makan" type="button">Makan &amp; Halal</button>
+          <button class="pill" data-cat="belanja" type="button">Hotel &amp; Belanja</button>
+          <button class="pill" data-cat="komunikasi" type="button">Komunikasi</button>
+        </div>
+
+        <div id="phraseList" class="list-stack"></div>
+      </section>
+
+      <!-- ================================================================
+           TAB 4: SIMPAN & SETUP OFFLINE iPHONE
+           ================================================================ -->
+      <section id="tab-saved" class="tab-panel" aria-label="Simpanan dan Setup Offline">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <p class="section-label" style="margin:0;">Status Offline &amp; Suara Perangkat</p>
+            <span id="swBadge" class="badge badge-green">Database Lokal Aktif</span>
+          </div>
+          <div id="offlineStats" style="font-size:13.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:6px;"></div>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <button id="testTtsJp" class="btn btn-sm" type="button">🔊 Tes Suara Jepang</button>
+            <button id="testTtsEn" class="btn btn-sm" type="button">🔊 Tes Suara Inggris</button>
+            <button id="testTtsId" class="btn btn-sm" type="button">🔊 Tes Suara Indonesia</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <p class="section-label">Cara Pasang 100% Offline di iPhone (iOS)</p>
+          <ol class="guide-list">
+            <li>Buka aplikasi ini di <strong>Safari</strong> di iPhone saat masih ada internet (sekali saja).</li>
+            <li>Ketuk tombol <strong>Share</strong> (ikon kotak dengan panah ke atas di bawah layar Safari).</li>
+            <li>Pilih <strong>Add to Home Screen</strong> (Tambahkan ke Layar Utama), lalu ketuk <strong>Add</strong>.</li>
+            <li>Untuk suara TTS offline paling jernih saat Airplane Mode: buka <strong>Settings → Accessibility → Read &amp; Speak → Voices</strong> (iOS 26+, di Bahasa Indonesia: <strong>Pengaturan → Aksesibilitas → Baca &amp; Ucapkan → Suara</strong>; di iOS 18 ke bawah namanya <strong>Spoken Content / Konten Lisan</strong>), lalu ketuk ikon awan untuk mengunduh suara <strong>Japanese (Kyoko/Hattori)</strong> dan <strong>English (Samantha)</strong>.</li>
+          </ol>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <p class="section-label" style="margin:0;">Favorit Tersimpan (<span id="savedCount">0</span>)</p>
+          </div>
+          <div id="savedList" class="list-stack"></div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Navigasi Utama">
+      <div class="bottom-nav-inner">
+        <button class="nav-item active" data-tab="translate" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+          <span>Terjemah</span>
+        </button>
+        <button class="nav-item" data-tab="dict" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Kamus</span>
+        </button>
+        <button class="nav-item nav-sos" data-tab="sos" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Darurat</span>
+        </button>
+        <button class="nav-item" data-tab="saved" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+          <span>Simpan</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Fullscreen "Show to Local" Card Modal -->
+  <div id="showModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Tunjukkan Layar ke Orang Lokal">
+    <div class="modal-top">
+      <span style="font-size:13px;font-weight:600;opacity:0.85;">Tunjukkan layar ini ke orang lokal</span>
+      <button id="closeModalBtn" class="modal-close" type="button">Tutup ✕</button>
+    </div>
+    <div class="modal-card">
+      <p id="modalJp" class="modal-jp"></p>
+      <p id="modalKana" class="modal-kana"></p>
+      <p id="modalRomaji" class="modal-romaji"></p>
+      <div class="modal-divider"></div>
+      <p id="modalEn" class="modal-en"></p>
+      <p id="modalId" class="modal-id"></p>
+    </div>
+    <div class="modal-footer">
+      <button id="modalSpeakJp" class="btn btn-primary" type="button">🔊 Putar Jepang</button>
+      <button id="modalSpeakJpSlow" class="btn" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" type="button">🐢 Pelan (0.65×)</button>
+      <button id="modalSpeakEn" class="btn" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.22);" type="button">🔊 Putar English</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./data/dataset.js"></script>
+  <script src="./js/engine.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

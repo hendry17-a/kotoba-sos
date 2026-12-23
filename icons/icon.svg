@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#C83E2B"/>
+  <rect x="34" y="34" width="444" height="444" rx="84" fill="none" stroke="#FAF8F5" stroke-width="10" stroke-opacity="0.28"/>
+  <text x="256" y="295" text-anchor="middle" fill="#FAF8F5" font-family="Hiragino Sans, Yu Gothic, sans-serif" font-size="220" font-weight="700">言</text>
+  <rect x="148" y="366" width="216" height="50" rx="25" fill="#17171B" fill-opacity="0.28"/>
+  <text x="256" y="400" text-anchor="middle" fill="#FAF8F5" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="700" letter-spacing="4">KOTOBA</text>
+</svg>
