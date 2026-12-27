@@ -1,11 +1,10 @@
 /* ==========================================================================
-   KOTOBA SOS v2 — 100% Offline Trilingual Grammar & Dictionary Engine
+   KOTOBA SOS v3 — 100% Offline Trilingual Grammar, Romaji & Typo Engine
    (Indonesian <-> English <-> Japanese)
-   - Romaji <-> Hiragana <-> Katakana converter
-   - 400+ core vocabulary + Japanese cities/places + full function-word lexicon
-   - 40+ multi-slot parametric sentence templates (weather, directions, transit,
-     medical, emergency, dietary, shopping, schedules, daily conversation)
-   - Indonesian stemmer + Noun-Modifier reorderer + SVO <-> SOV clause builder
+   - Smart Romaji <-> Hiragana <-> Katakana (context-aware wa->は, o/wo->を, e->へ)
+   - Fuzzy Levenshtein typo correction (e.g., "butanika" -> "butaniku" / 豚肉)
+   - Full Romaji & Japanese sentence parsing (kore wa X desu ka, etc.)
+   - 45+ multi-slot ID/EN/JP sentence templates + SVO <-> SOV clause builder
    - iOS Safari-safe Offline Web Speech TTS (Normal & Slow 0.65x)
    ========================================================================== */
 
@@ -13,7 +12,7 @@
   "use strict";
 
   // --------------------------------------------------------------------------
-  // 1. KANA & ROMAJI CONVERTER
+  // 1. KANA & CONTEXT-AWARE ROMAJI CONVERTER
   // --------------------------------------------------------------------------
   const KANA_TO_ROMAJI = {
     "きゃ":"kya","きゅ":"kyu","きょ":"kyo","しゃ":"sha","しゅ":"shu","しょ":"sho",
@@ -61,7 +60,7 @@
     "ra":"ら","ri":"り","ru":"る","re":"れ","ro":"ろ",
     "wa":"わ","wo":"を","nn":"ん","n'":"ん",
     "ga":"が","gi":"ぎ","gu":"ぐ","ge":"げ","go":"ご",
-    "za":"ざ","zi":"じ","zu":"ず","ze":"ぜ","zo":"ぞ",
+    "za":"ざ","zi":"じ","zu":"ず","ze":"ぜ","zo":"zo",
     "da":"だ","di":"ぢ","du":"づ","de":"で","do":"ど",
     "ba":"ば","bi":"び","bu":"ぶ","be":"べ","bo":"ぼ",
     "pa":"ぱ","pi":"ぴ","pu":"ぷ","pe":"ぺ","po":"ぽ",
@@ -118,9 +117,14 @@
     return out.trim();
   }
 
-  function romajiToKana(input, toKatakana) {
-    if (!input) return "";
-    const s = input.toLowerCase();
+  function romajiWordToKana(word, toKatakana) {
+    const s = (word || "").toLowerCase();
+    // Standalone Japanese particles in Romaji!
+    if (!toKatakana) {
+      if (s === "wa") return "は";
+      if (s === "wo" || s === "o") return "を";
+      if (s === "e") return "へ";
+    }
     let out = "";
     let i = 0;
     while (i < s.length) {
@@ -153,8 +157,17 @@
     return toKatakana ? hiraToKata(out) : out;
   }
 
+  function romajiToKana(input, toKatakana) {
+    if (!input) return "";
+    // Process word-by-word so standalone particles wa->は, o/wo->を, e->へ work!
+    return input.split(/(\s+)/).map((part) => {
+      if (/^\s+$/.test(part)) return toKatakana ? " " : "";
+      return romajiWordToKana(part, toKatakana);
+    }).join("");
+  }
+
   // --------------------------------------------------------------------------
-  // 2. NORMALIZATION & COMPLETE CORE + FUNCTION-WORD LEXICON
+  // 2. NORMALIZATION, LEVENSHTEIN FUZZY MATCHING & LEXICON
   // --------------------------------------------------------------------------
   function norm(str) {
     return (str || "")
@@ -173,7 +186,22 @@
     return /[\u3040-\u30FF\u4E00-\u9FAF]/.test(str || "");
   }
 
-  // Comprehensive function words, aliases, cities, time, grammar particles
+  function levenshtein(a, b) {
+    if (a === b) return 0;
+    const m = a.length, n = b.length;
+    if (Math.abs(m - n) > 2) return 99;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[m][n];
+  }
+
   const EXTRA_LEXICON = [
     // Pronouns & Determiners
     { jp: "私", kana: "わたし", romaji: "watashi", en: "I", id: "saya", aliases_id: ["aku", "gw", "gue", "ku"], aliases_en: ["i", "me", "my"] },
@@ -181,6 +209,7 @@
     { jp: "私たち", kana: "わたしたち", romaji: "watashitachi", en: "we", id: "kami", aliases_id: ["kita"], aliases_en: ["we", "us", "our"] },
     { jp: "これ", kana: "これ", romaji: "kore", en: "this", id: "ini", aliases_id: ["ini"], aliases_en: ["this"] },
     { jp: "それ", kana: "それ", romaji: "sore", en: "that", id: "itu", aliases_id: ["itu"], aliases_en: ["that"] },
+    { jp: "あれ", kana: "あれ", romaji: "are", en: "that over there", id: "itu (di sana)", aliases_id: ["itu di sana"], aliases_en: ["that over there"] },
     { jp: "ここ", kana: "ここ", romaji: "koko", en: "here", id: "di sini", aliases_id: ["sini", "disini"], aliases_en: ["here"] },
     { jp: "そこ", kana: "そこ", romaji: "soko", en: "there", id: "di sana", aliases_id: ["sana", "disana", "situ"], aliases_en: ["there"] },
 
@@ -195,23 +224,22 @@
     { jp: "いつ", kana: "いつ", romaji: "itsu", en: "when", id: "kapan", aliases_id: ["kapankah"], aliases_en: ["when"] },
     { jp: "どうして", kana: "どうして", romaji: "doushite", en: "why", id: "mengapa", aliases_id: ["kenapa", "knp"], aliases_en: ["why"] },
 
-    // Prepositions, Conjunctions, Auxiliaries (so NEVER left untranslated!)
-    { jp: "で", kana: "で", romaji: "de", en: "in", id: "di", aliases_id: ["di", "pada"], aliases_en: ["in", "at"], isFunc: true },
-    { jp: "に", kana: "に", romaji: "ni", en: "to", id: "ke", aliases_id: ["ke", "menuju"], aliases_en: ["to", "toward"], isFunc: true },
-    { jp: "から", kana: "から", romaji: "kara", en: "from", id: "dari", aliases_id: ["dari", "sejak"], aliases_en: ["from", "since"], isFunc: true },
-    { jp: "まで", kana: "まで", romaji: "made", en: "until", id: "sampai", aliases_id: ["hingga", "sampai ke"], aliases_en: ["until", "till"], isFunc: true },
-    { jp: "と", kana: "と", romaji: "to", en: "and", id: "dan", aliases_id: ["dan", "bersama"], aliases_en: ["and"], isFunc: true },
-    { jp: "か", kana: "か", romaji: "ka", en: "or", id: "atau", aliases_id: ["atau"], aliases_en: ["or"], isFunc: true },
-    { jp: "と", kana: "と", romaji: "to", en: "with", id: "dengan", aliases_id: ["dengan", "pakai", "memakai"], aliases_en: ["with", "using"], isFunc: true },
-    { jp: "のために", kana: "のために", romaji: "no tame ni", en: "for", id: "untuk", aliases_id: ["untuk", "buat"], aliases_en: ["for"], isFunc: true },
+    // Function words (noRomaji: true so Japanese particles like 'ka'/'de'/'ni'/'to' don't hijack JP->EN!)
+    { jp: "で", kana: "で", romaji: "de", en: "in", id: "di", aliases_id: ["di", "pada"], aliases_en: ["in", "at"], isFunc: true, noRomaji: true },
+    { jp: "に", kana: "に", romaji: "ni", en: "to", id: "ke", aliases_id: ["ke", "menuju"], aliases_en: ["to", "toward"], isFunc: true, noRomaji: true },
+    { jp: "から", kana: "から", romaji: "kara", en: "from", id: "dari", aliases_id: ["dari", "sejak"], aliases_en: ["from", "since"], isFunc: true, noRomaji: true },
+    { jp: "まで", kana: "まで", romaji: "made", en: "until", id: "sampai", aliases_id: ["hingga", "sampai ke"], aliases_en: ["until", "till"], isFunc: true, noRomaji: true },
+    { jp: "と", kana: "と", romaji: "to", en: "and", id: "dan", aliases_id: ["dan", "bersama"], aliases_en: ["and"], isFunc: true, noRomaji: true },
+    { jp: "それとも", kana: "それとも", romaji: "soretomo", en: "or", id: "atau", aliases_id: ["atau"], aliases_en: ["or"], isFunc: true, noRomaji: true },
+    { jp: "と", kana: "と", romaji: "to", en: "with", id: "dengan", aliases_id: ["dengan", "pakai", "memakai"], aliases_en: ["with", "using"], isFunc: true, noRomaji: true },
+    { jp: "のために", kana: "のために", romaji: "no tame ni", en: "for", id: "untuk", aliases_id: ["untuk", "buat"], aliases_en: ["for"], isFunc: true, noRomaji: true },
     { jp: "でも", kana: "でも", romaji: "demo", en: "but", id: "tetapi", aliases_id: ["tapi", "namun"], aliases_en: ["but", "however"], isFunc: true },
-    { jp: "から", kana: "から", romaji: "kara", en: "because", id: "karena", aliases_id: ["sebab"], aliases_en: ["because"], isFunc: true },
     { jp: "もし", kana: "もし", romaji: "moshi", en: "if", id: "jika", aliases_id: ["kalau", "apabila"], aliases_en: ["if"], isFunc: true },
-    { jp: "も", kana: "も", romaji: "mo", en: "also", id: "juga", aliases_id: ["juga", "pun"], aliases_en: ["also", "too"], isFunc: true },
+    { jp: "も", kana: "も", romaji: "mo", en: "also", id: "juga", aliases_id: ["juga", "pun"], aliases_en: ["also", "too"], isFunc: true, noRomaji: true },
     { jp: "だけ", kana: "だけ", romaji: "dake", en: "only", id: "hanya", aliases_id: ["cuma"], aliases_en: ["only", "just"], isFunc: true },
     { jp: "もう", kana: "もう", romaji: "mou", en: "already", id: "sudah", aliases_id: ["telah"], aliases_en: ["already"], isFunc: true },
     { jp: "まだ", kana: "まだ", romaji: "mada", en: "not yet", id: "belum", aliases_id: ["masih"], aliases_en: ["still", "yet"], isFunc: true },
-    { jp: "今", kana: "いま", romaji: "ima", en: "currently", id: "sedang", aliases_id: ["lagi"], aliases_en: ["currently"], isFunc: true },
+    { jp: "今", kana: "いま", romaji: "ima", en: "currently", id: "sedang", aliases_id: ["lagi"], aliases_en: ["currently"], isFunc: true, noRomaji: true },
     { jp: "もっと", kana: "もっと", romaji: "motto", en: "more", id: "lebih", aliases_id: ["lagi"], aliases_en: ["more"], isFunc: true },
     { jp: "一番", kana: "いちばん", romaji: "ichiban", en: "most", id: "paling", aliases_id: ["ter"], aliases_en: ["most", "best"], isFunc: true },
     { jp: "とても", kana: "とても", romaji: "totemo", en: "very", id: "sangat", aliases_id: ["banget", "sekali"], aliases_en: ["very", "really", "so"] },
@@ -228,7 +256,7 @@
     { jp: "すみません", kana: "すみません", romaji: "sumimasen", en: "excuse me", id: "permisi", aliases_id: ["maaf", "punten"], aliases_en: ["excuse me", "sorry"] },
     { jp: "一番近い", kana: "いちばんちかい", romaji: "ichiban chikai", en: "nearest", id: "terdekat", aliases_id: ["paling dekat"], aliases_en: ["nearest", "closest"] },
 
-    // Time expressions (marked isTime: true for grammar reordering)
+    // Time expressions
     { jp: "今日", kana: "きょう", romaji: "kyou", en: "today", id: "hari ini", aliases_id: ["hr ini"], aliases_en: ["today"], isTime: true },
     { jp: "明日", kana: "あした", romaji: "ashita", en: "tomorrow", id: "besok", aliases_id: ["esok", "bsk"], aliases_en: ["tomorrow"], isTime: true },
     { jp: "昨日", kana: "きのう", romaji: "kinou", en: "yesterday", id: "kemarin", aliases_id: ["kmrn"], aliases_en: ["yesterday"], isTime: true },
@@ -279,15 +307,10 @@
     { jp: "価格", kana: "かかく", romaji: "kakaku", en: "price", id: "harga", aliases_id: ["biaya", "tarif"], aliases_en: ["price", "cost", "fare"] },
     { jp: "味", kana: "あじ", romaji: "aji", en: "taste", id: "rasa", aliases_id: ["rasanya"], aliases_en: ["taste", "flavor"] },
     { jp: "交通", kana: "こうつう", romaji: "koutsuu", en: "transportation", id: "transportasi", aliases_id: ["angkutan"], aliases_en: ["transport", "transportation", "traffic"] },
-
-    // Indonesian cities
     { jp: "ジャカルタ", kana: "じゃかるた", romaji: "Jakaruta", en: "Jakarta", id: "Jakarta", aliases_id: ["jakarta"], aliases_en: ["jakarta"] },
-    { jp: "バリ", kana: "ばり", romaji: "Bari", en: "Bali", id: "Bali", aliases_id: ["bali"], aliases_en: ["bali"] },
-    { jp: "シンガポール", kana: "しんがぽーる", romaji: "Shingapooru", en: "Singapore", id: "Singapura", aliases_id: ["singapura", "singapore"], aliases_en: ["singapore"] },
-    { jp: "マレーシア", kana: "まれーしあ", romaji: "Mareeshia", en: "Malaysia", id: "Malaysia", aliases_id: ["malaysia"], aliases_en: ["malaysia"] }
+    { jp: "バリ", kana: "ばり", romaji: "Bari", en: "Bali", id: "Bali", aliases_id: ["bali"], aliases_en: ["bali"] }
   ];
 
-  // Indonesian verb prefix normalization map for standard formal Indonesian (bahasa baku)
   const ID_STEM_MAP = {
     "membeli": "beli", "memakan": "makan", "meminum": "minum", "melihat": "melihat",
     "menonton": "melihat", "mencari": "mencari", "menemukan": "menemukan",
@@ -331,9 +354,11 @@
       (item.aliases_id || []).forEach((a) => registerLex(LEX_BY_ID, a, item));
       registerLex(LEX_BY_EN, item.en, item);
       (item.aliases_en || []).forEach((a) => registerLex(LEX_BY_EN, a, item));
-      registerLex(LEX_BY_JP, item.jp, item);
-      registerLex(LEX_BY_JP, item.kana, item);
-      registerLex(LEX_BY_ROMAJI, item.romaji, item);
+      if (!item.noRomaji) {
+        registerLex(LEX_BY_JP, item.jp, item);
+        registerLex(LEX_BY_JP, item.kana, item);
+        registerLex(LEX_BY_ROMAJI, item.romaji, item);
+      }
     });
 
     data.vocab.forEach((v) => {
@@ -368,6 +393,25 @@
     });
   }
 
+  // Fuzzy lookup in a lexicon map (catches 1-letter typos like "butanika" -> "butaniku")
+  function fuzzyMapLookup(map, word) {
+    if (!word || word.length < 4) return null;
+    let bestKey = null, bestVal = null, bestDist = 2;
+    const maxAllowed = word.length >= 6 ? 2 : 1;
+    for (const [k, v] of map.entries()) {
+      if (Math.abs(k.length - word.length) > maxAllowed) continue;
+      if (k[0] !== word[0]) continue;
+      const d = levenshtein(word, k);
+      if (d <= maxAllowed && d < bestDist) {
+        bestDist = d;
+        bestKey = k;
+        bestVal = v;
+        if (d === 1) break;
+      }
+    }
+    return bestVal ? { item: bestVal, correctedFrom: word, correctedTo: bestKey } : null;
+  }
+
   // --------------------------------------------------------------------------
   // 3. LANGUAGE AUTO-DETECTION
   // --------------------------------------------------------------------------
@@ -380,9 +424,9 @@
   ]);
 
   const JP_ROMAJI_MARKERS = new Set([
-    "watashi","anata","desu","masu","kudasai","arigatou","sumimasen","konnichiwa","ohayou","konbanwa",
+    "watashi","anata","kore","sore","are","koko","soko","wa","desu","desuka","masu","kudasai","arigatou","sumimasen","konnichiwa","ohayou","konbanwa",
     "doko","ikura","nani","dare","itsu","hai","iie","tasukete","onegaishimasu","onegai","wakarimasen","wakarimashita",
-    "arimasu","arimasen","imasu","ikitai","tabetai","nomitai","byouin","keisatsu","kyuukyuusha","toire","eki","hoteru","tenki","dou"
+    "arimasu","arimasen","imasu","ikitai","tabetai","nomitai","byouin","keisatsu","kyuukyuusha","toire","eki","hoteru","tenki","dou","butaniku","gyuuniku","toriniku"
   ]);
 
   function detectLang(text) {
@@ -395,8 +439,8 @@
       if (ID_MARKERS.has(w)) idScore += 2.2;
       if (LEX_BY_ID.has(w)) idScore += 1;
       if (LEX_BY_EN.has(w)) enScore += 1.2;
-      if (JP_ROMAJI_MARKERS.has(w)) jpRomScore += 2.5;
-      if (LEX_BY_ROMAJI.has(w)) jpRomScore += 1;
+      if (JP_ROMAJI_MARKERS.has(w)) jpRomScore += 2.6;
+      if (LEX_BY_ROMAJI.has(w)) jpRomScore += 1.2;
     }
 
     const enCommon = ["the","is","are","am","was","were","will","does","do","did","where","what","how","when","who","why","please","help","need","want","can","could","may","have","lost","my","your","this","that","there","here","to","from","for","in","on","at","with","not","don't","cannot","can't","weather","today","tomorrow"];
@@ -410,9 +454,9 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. SMART PHRASE & SLOT TRANSLATOR (Handles Multi-Word Phrases & Modifiers!)
+  // 4. SMART PHRASE & SLOT TRANSLATOR (WITH TYPO TOLERANCE)
   // --------------------------------------------------------------------------
-  function extractPrimary(found) {
+  function extractPrimary(found, correctionNote) {
     return {
       id: found.id.split("/")[0].replace(/\(.*?\)/g, "").trim(),
       en: found.en.split("/")[0].replace(/\(.*?\)/g, "").replace(/^to\s+/i, "").trim(),
@@ -420,7 +464,8 @@
       kana: found.kana.split("/")[0].trim(),
       romaji: found.romaji.split("/")[0].trim(),
       pos: found.pos || "",
-      matched: true
+      matched: true,
+      correctionNote: correctionNote || ""
     };
   }
 
@@ -429,34 +474,42 @@
     if (!clean) return null;
 
     if (fromLang === "id") {
-      if (LEX_BY_ID.has(clean)) return LEX_BY_ID.get(clean);
-      if (ID_STEM_MAP[clean] && LEX_BY_ID.has(ID_STEM_MAP[clean])) return LEX_BY_ID.get(ID_STEM_MAP[clean]);
-      if (clean.endsWith("nya") && LEX_BY_ID.has(clean.slice(0, -3))) return LEX_BY_ID.get(clean.slice(0, -3));
-      if (LEX_BY_EN.has(clean)) return LEX_BY_EN.get(clean);
+      if (LEX_BY_ID.has(clean)) return { item: LEX_BY_ID.get(clean) };
+      if (ID_STEM_MAP[clean] && LEX_BY_ID.has(ID_STEM_MAP[clean])) return { item: LEX_BY_ID.get(ID_STEM_MAP[clean]) };
+      if (clean.endsWith("nya") && LEX_BY_ID.has(clean.slice(0, -3))) return { item: LEX_BY_ID.get(clean.slice(0, -3)) };
+      if (LEX_BY_EN.has(clean)) return { item: LEX_BY_EN.get(clean) };
+      const fz = fuzzyMapLookup(LEX_BY_ID, clean);
+      if (fz) return fz;
     } else if (fromLang === "en") {
-      if (LEX_BY_EN.has(clean)) return LEX_BY_EN.get(clean);
-      if (clean.endsWith("s") && LEX_BY_EN.has(clean.slice(0, -1))) return LEX_BY_EN.get(clean.slice(0, -1));
-      if (clean.endsWith("ing") && LEX_BY_EN.has(clean.slice(0, -3))) return LEX_BY_EN.get(clean.slice(0, -3));
-      if (LEX_BY_ID.has(clean)) return LEX_BY_ID.get(clean);
+      if (LEX_BY_EN.has(clean)) return { item: LEX_BY_EN.get(clean) };
+      if (clean.endsWith("s") && LEX_BY_EN.has(clean.slice(0, -1))) return { item: LEX_BY_EN.get(clean.slice(0, -1)) };
+      if (clean.endsWith("ing") && LEX_BY_EN.has(clean.slice(0, -3))) return { item: LEX_BY_EN.get(clean.slice(0, -3)) };
+      if (LEX_BY_ID.has(clean)) return { item: LEX_BY_ID.get(clean) };
+      const fz = fuzzyMapLookup(LEX_BY_EN, clean);
+      if (fz) return fz;
     } else if (fromLang === "jp") {
       const jpClean = term.replace(/[？?！!。、\s]/g, "");
-      if (LEX_BY_JP.has(jpClean)) return LEX_BY_JP.get(jpClean);
-      if (LEX_BY_JP.has(kataToHira(jpClean))) return LEX_BY_JP.get(kataToHira(jpClean));
-      if (LEX_BY_ROMAJI.has(clean)) return LEX_BY_ROMAJI.get(clean);
+      if (LEX_BY_JP.has(jpClean)) return { item: LEX_BY_JP.get(jpClean) };
+      if (LEX_BY_JP.has(kataToHira(jpClean))) return { item: LEX_BY_JP.get(kataToHira(jpClean)) };
+      if (LEX_BY_ROMAJI.has(clean)) return { item: LEX_BY_ROMAJI.get(clean) };
+      // Fuzzy typo match on Romaji (e.g. "butanika" -> "butaniku")!
+      const fzRom = fuzzyMapLookup(LEX_BY_ROMAJI, clean);
+      if (fzRom) return fzRom;
     }
     return null;
   }
 
   function translateSlot(rawSlot, fromLang) {
     const trimmed = (rawSlot || "").trim().replace(/[?？!！。.]+$/g, "").trim();
-    if (!trimmed) return { id: "", en: "", jp: "", kana: "", romaji: "", matched: false };
+    if (!trimmed) return { id: "", en: "", jp: "", kana: "", romaji: "", matched: false, correctionNote: "" };
 
-    // 1. Direct exact lookup first
     const direct = lookupSingle(trimmed, fromLang);
-    if (direct) return extractPrimary(direct);
+    if (direct) {
+      const note = direct.correctedFrom ? `Koreksi typo: "${direct.correctedFrom}" → "${direct.correctedTo}"` : "";
+      return extractPrimary(direct.item, note);
+    }
 
-    // 2. Strip articles/demonstratives and preserve "this/ini" or "that/itu"
-    let dem = null; // "this" | "that"
+    let dem = null;
     let core = trimmed;
     if (fromLang === "id") {
       if (/\s+ini$/i.test(core)) { dem = "this"; core = core.replace(/\s+ini$/i, "").trim(); }
@@ -467,98 +520,77 @@
       else if (/^that\s+/i.test(core)) { dem = "that"; core = core.replace(/^that\s+/i, "").trim(); }
       core = core.replace(/^(the|a|an|my|some|any)\s+/i, "").trim();
     } else if (fromLang === "jp") {
-      if (core.startsWith("この")) { dem = "this"; core = core.slice(2); }
-      else if (core.startsWith("その")) { dem = "that"; core = core.slice(2); }
+      if (core.startsWith("この") || /^kono\s+/i.test(core)) { dem = "this"; core = core.replace(/^(この|kono\s+)/i, "").trim(); }
+      else if (core.startsWith("その") || /^sono\s+/i.test(core)) { dem = "that"; core = core.replace(/^(その|sono\s+)/i, "").trim(); }
     }
 
     const coreHit = lookupSingle(core, fromLang);
     if (coreHit) {
-      const p = extractPrimary(coreHit);
-      if (dem === "this") {
-        return { id: `${p.id} ini`, en: `this ${p.en}`, jp: `この${p.jp}`, kana: `この${p.kana}`, romaji: `kono ${p.romaji}`, matched: true };
-      }
-      if (dem === "that") {
-        return { id: `${p.id} itu`, en: `that ${p.en}`, jp: `その${p.jp}`, kana: `その${p.kana}`, romaji: `sono ${p.romaji}`, matched: true };
-      }
+      const note = coreHit.correctedFrom ? `Koreksi typo: "${coreHit.correctedFrom}" → "${coreHit.correctedTo}"` : "";
+      const p = extractPrimary(coreHit.item, note);
+      if (dem === "this") return { id: `${p.id} ini`, en: `this ${p.en}`, jp: `この${p.jp}`, kana: `この${p.kana}`, romaji: `kono ${p.romaji}`, matched: true, correctionNote: note };
+      if (dem === "that") return { id: `${p.id} itu`, en: `that ${p.en}`, jp: `その${p.jp}`, kana: `その${p.kana}`, romaji: `sono ${p.romaji}`, matched: true, correctionNote: note };
       return p;
     }
 
-    // 3. Two-part Noun + Modifier reordering for Indonesian (e.g., "rumah sakit terdekat", "kereta terakhir", "air dingin", "stasiun shibuya")
+    // Two-part Noun + Modifier reordering (ID)
     if (fromLang === "id") {
       const words = norm(core).split(" ").filter(Boolean);
       if (words.length >= 2) {
         for (let split = words.length - 1; split >= 1; split--) {
-          const left = words.slice(0, split).join(" ");
-          const right = words.slice(split).join(" ");
-          const lHit = lookupSingle(left, "id");
-          const rHit = lookupSingle(right, "id");
+          const lHit = lookupSingle(words.slice(0, split).join(" "), "id");
+          const rHit = lookupSingle(words.slice(split).join(" "), "id");
           if (lHit && rHit) {
-            const L = extractPrimary(lHit);
-            const R = extractPrimary(rHit);
-            // Special case: "stasiun shibuya" -> Shibuya Station / 渋谷駅
+            const L = extractPrimary(lHit.item);
+            const R = extractPrimary(rHit.item);
             if (L.jp === "駅" || L.jp === "空港" || L.jp === "ホテル" || L.jp === "公園") {
-              return {
-                id: `${cap(L.id)} ${cap(R.id)}`,
-                en: `${cap(R.en)} ${L.en}`,
-                jp: `${R.jp}${L.jp}`,
-                kana: `${R.kana}${L.kana}`,
-                romaji: `${R.romaji} ${L.romaji}`,
-                matched: true
-              };
+              return { id: `${cap(L.id)} ${cap(R.id)}`, en: `${cap(R.en)} ${L.en}`, jp: `${R.jp}${L.jp}`, kana: `${R.kana}${L.kana}`, romaji: `${R.romaji} ${L.romaji}`, matched: true, correctionNote: "" };
             }
-            // Modifier after noun in ID ("air dingin" -> cold water / 冷たい水; "kereta terakhir" -> last train / 最後の電車)
             const needsNo = R.pos !== "Kata Sifat" && !R.jp.endsWith("い");
-            const jpJoin = needsNo ? `${R.jp}の${L.jp}` : `${R.jp}${L.jp}`;
-            const kanaJoin = needsNo ? `${R.kana}の${L.kana}` : `${R.kana}${L.kana}`;
-            const romJoin = needsNo ? `${R.romaji} no ${L.romaji}` : `${R.romaji} ${L.romaji}`;
             return {
-              id: `${L.id} ${R.id}`,
-              en: `${R.en} ${L.en}`,
-              jp: jpJoin,
-              kana: kanaJoin,
-              romaji: romJoin,
-              matched: true
+              id: `${L.id} ${R.id}`, en: `${R.en} ${L.en}`,
+              jp: needsNo ? `${R.jp}の${L.jp}` : `${R.jp}${L.jp}`,
+              kana: needsNo ? `${R.kana}の${L.kana}` : `${R.kana}${L.kana}`,
+              romaji: needsNo ? `${R.romaji} no ${L.romaji}` : `${R.romaji} ${L.romaji}`,
+              matched: true, correctionNote: ""
             };
           }
         }
       }
     }
 
-    // 4. Two-part Modifier + Noun for English ("cold water", "last train", "Shibuya station")
+    // Two-part Modifier + Noun (EN)
     if (fromLang === "en") {
       const words = norm(core).split(" ").filter(Boolean);
       if (words.length >= 2) {
         const lHit = lookupSingle(words[0], "en");
         const rHit = lookupSingle(words.slice(1).join(" "), "en");
         if (lHit && rHit) {
-          const L = extractPrimary(lHit);
-          const R = extractPrimary(rHit);
+          const L = extractPrimary(lHit.item);
+          const R = extractPrimary(rHit.item);
           const needsNo = L.pos !== "Kata Sifat" && !L.jp.endsWith("い");
           return {
-            id: `${R.id} ${L.id}`,
-            en: `${L.en} ${R.en}`,
+            id: `${R.id} ${L.id}`, en: `${L.en} ${R.en}`,
             jp: needsNo ? `${L.jp}の${R.jp}` : `${L.jp}${R.jp}`,
             kana: needsNo ? `${L.kana}の${R.kana}` : `${L.kana}${R.kana}`,
             romaji: needsNo ? `${L.romaji} no ${R.romaji}` : `${L.romaji} ${R.romaji}`,
-            matched: true
+            matched: true, correctionNote: ""
           };
         }
       }
     }
 
-    // 5. Fallback: keep proper noun gracefully
     if (hasJapaneseScript(core)) {
       const rom = kanaToRomaji(core);
-      return { id: rom || core, en: rom || core, jp: core, kana: kataToHira(core), romaji: rom || core, matched: false };
+      return { id: rom || core, en: rom || core, jp: core, kana: kataToHira(core), romaji: rom || core, matched: false, correctionNote: "" };
     }
     const kata = romajiToKana(core, true);
-    return { id: core, en: core, jp: kata, kana: kata, romaji: core, matched: false };
+    return { id: core, en: core, jp: kata, kana: kata, romaji: core, matched: false, correctionNote: "" };
   }
 
-  // Helper to split trailing/leading time phrase from a clause (e.g. "hokkaido hari ini" -> place="hokkaido", time="hari ini")
   const TIME_REGEX_ID = /\b(hari ini|besok|kemarin|sekarang|pagi ini|malam ini|minggu ini|minggu depan|nanti)\b/i;
   const TIME_REGEX_EN = /\b(today|tomorrow|yesterday|now|this morning|tonight|this week|next week|later)\b/i;
-  const TIME_REGEX_JP = /(今日|明日|昨日|今朝|今夜|今週|来週|今)/;
+  const TIME_REGEX_JP = /(今日|明日|昨日|今朝|今夜|今週|来週|今|\bkyou\b|\bashita\b|\bkinou\b|\bima\b)/i;
 
   function extractTime(str, lang) {
     const rx = lang === "id" ? TIME_REGEX_ID : lang === "en" ? TIME_REGEX_EN : TIME_REGEX_JP;
@@ -570,50 +602,77 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. MULTI-SLOT PARAMETRIC SENTENCE TEMPLATES (40+ Natural Patterns!)
+  // 5. MULTI-SLOT PARAMETRIC SENTENCE TEMPLATES (ID + EN + JP Kana + JP Romaji!)
   // --------------------------------------------------------------------------
   const TEMPLATES = [
-    // --- WEATHER & CONDITIONS AT PLACE (+ OPTIONAL TIME) ---
+    // --- JAPANESE & ROMAJI COPULA: "Kore wa X desu ka?" / "X wa Y desu ka?" ---
+    {
+      name: "Pertanyaan Identitas / Benda (Apakah ini ...?)",
+      id: [/^apakah\s+(ini|itu)\s+(.+?)\??$/i],
+      en: [/^is\s+(this|that)\s+(?:a\s+|an\s+|the\s+)?(.+?)\??$/i],
+      jp: [
+        /^(これ|それ|あれ)は(.+?)ですか[？?]?$/,
+        /^(kore|sore|are)\s+wa\s+(.+?)\s+desu\s*ka\??$/i
+      ],
+      run: (m, lang) => {
+        const demRaw = m[1].toLowerCase();
+        const isThat = demRaw === "itu" || demRaw === "that" || demRaw === "それ" || demRaw === "sore" || demRaw === "あれ" || demRaw === "are";
+        const obj = translateSlot(m[2], lang);
+        return {
+          confidence: obj.matched ? 97 : 85,
+          id: `Apakah ${isThat ? "itu" : "ini"} ${obj.id}?`,
+          en: `Is ${isThat ? "that" : "this"} ${obj.en}?`,
+          jp: `${isThat ? "それ" : "これ"}は${obj.jp}ですか？`,
+          kana: `${isThat ? "それ" : "これ"}は${obj.kana}ですか？`,
+          romaji: `${isThat ? "Sore" : "Kore"} wa ${obj.romaji} desu ka?`,
+          note: obj.correctionNote
+        };
+      }
+    },
+    {
+      name: "Pernyataan Identitas / Benda (Ini adalah ...)",
+      id: [/^(ini|itu)\s+(?:adalah\s+)?(.+?)[.!]*$/i],
+      en: [/^(this|that)\s+is\s+(?:a\s+|an\s+|the\s+)?(.+?)[.!]*$/i],
+      jp: [
+        /^(これ|それ|あれ)は(.+?)です[。.]?$/,
+        /^(kore|sore|are)\s+wa\s+(.+?)\s+desu\.?$/i
+      ],
+      run: (m, lang) => {
+        const demRaw = m[1].toLowerCase();
+        const isThat = demRaw === "itu" || demRaw === "that" || demRaw === "それ" || demRaw === "sore" || demRaw === "あれ" || demRaw === "are";
+        const obj = translateSlot(m[2], lang);
+        return {
+          confidence: obj.matched ? 96 : 84,
+          id: `${isThat ? "Itu" : "Ini"} adalah ${obj.id}.`,
+          en: `${isThat ? "That" : "This"} is ${obj.en}.`,
+          jp: `${isThat ? "それ" : "これ"}は${obj.jp}です。`,
+          kana: `${isThat ? "それ" : "これ"}は${obj.kana}です。`,
+          romaji: `${isThat ? "Sore" : "Kore"} wa ${obj.romaji} desu.`,
+          note: obj.correctionNote
+        };
+      }
+    },
+
+    // --- WEATHER & CONDITIONS ---
     {
       name: "Menanyakan Kondisi / Cuaca di Tempat",
-      id: [
-        /^(?:bagaimana|gimana)\s+(.+?)\s+di\s+(.+?)\??$/i,
-        /^(.+?)\s+di\s+(.+?)\s+(?:bagaimana|gimana)\??$/i
-      ],
-      en: [
-        /^how\s+(?:is|are|'s)\s+(?:the\s+)?(.+?)\s+in\s+(.+?)\??$/i
-      ],
+      id: [/^(?:bagaimana|gimana)\s+(.+?)\s+di\s+(.+?)\??$/i, /^(.+?)\s+di\s+(.+?)\s+(?:bagaimana|gimana)\??$/i],
+      en: [/^how\s+(?:is|are|'s)\s+(?:the\s+)?(.+?)\s+in\s+(.+?)\??$/i],
       jp: [
-        /^(?:(?:今日|明日|昨日|今朝|今夜|今週|来週|今)の)?(.+?)の(.+?)はどうですか[？?]?$/
+        /^(?:(?:今日|明日|昨日|今朝|今夜|今週|来週|今)の)?(.+?)の(.+?)はどうですか[？?]?$/,
+        /^(?:(?:kyou|ashita|kinou)\s+no\s+)?(.+?)\s+no\s+(.+?)\s+wa\s+dou\s+desu\s*ka\??$/i
       ],
       run: (m, lang, rawText) => {
-        const tExtract = extractTime(rawText, lang);
-        let topicRaw, placeRaw;
-        if (lang === "jp") {
-          placeRaw = m[1]; topicRaw = m[2];
-        } else {
-          topicRaw = m[1]; placeRaw = m[2];
-        }
-        // Strip time word from placeRaw and topicRaw if present
-        const pClean = extractTime(placeRaw, lang).clean;
-        const topClean = extractTime(topicRaw, lang).clean;
-        const topic = translateSlot(topClean, lang);
-        const place = translateSlot(pClean, lang);
-        const t = tExtract.time;
-
-        const idTime = t ? ` ${t.id}` : "";
-        const enTime = t ? ` ${t.en}` : "";
-        const jpTimePrefix = t ? `${t.jp}の` : "";
-        const kanaTimePrefix = t ? `${t.kana}の` : "";
-        const romTimePrefix = t ? `${cap(t.romaji)} no ` : "";
-
+        const t = extractTime(rawText, lang).time;
+        const place = translateSlot(extractTime(lang === "jp" ? m[1] : m[2], lang).clean, lang);
+        const topic = translateSlot(extractTime(lang === "jp" ? m[2] : m[1], lang).clean, lang);
         return {
           confidence: (topic.matched && place.matched) ? 97 : 88,
-          id: `Bagaimana ${topic.id} di ${cap(place.id)}${idTime}?`,
-          en: `How is the ${topic.en} in ${cap(place.en)}${enTime}?`,
-          jp: `${jpTimePrefix}${place.jp}の${topic.jp}はどうですか？`,
-          kana: `${kanaTimePrefix}${place.kana}の${topic.kana}はどうですか？`,
-          romaji: `${romTimePrefix}${t ? place.romaji : cap(place.romaji)} no ${topic.romaji} wa dou desu ka?`
+          id: `Bagaimana ${topic.id} di ${cap(place.id)}${t ? " " + t.id : ""}?`,
+          en: `How is the ${topic.en} in ${cap(place.en)}${t ? " " + t.en : ""}?`,
+          jp: `${t ? t.jp + "の" : ""}${place.jp}の${topic.jp}はどうですか？`,
+          kana: `${t ? t.kana + "の" : ""}${place.kana}の${topic.kana}はどうですか？`,
+          romaji: `${t ? cap(t.romaji) + " no " : ""}${t ? place.romaji : cap(place.romaji)} no ${topic.romaji} wa dou desu ka?`
         };
       }
     },
@@ -642,10 +701,8 @@
       jp: [/^(.+?)は(寒い|暑い|雨|雪|晴れ|曇り|暖かい|涼しい|安全|危ない|高い|安い)ですか[？?]?$/],
       run: (m, lang, rawText) => {
         const t = extractTime(rawText, lang).time;
-        const placeRaw = lang === "en" ? m[2] : m[1];
-        const condRaw = lang === "en" ? m[1] : m[2];
-        const place = translateSlot(extractTime(placeRaw, lang).clean, lang);
-        const cond = translateSlot(condRaw.replace(/ing$/i, ""), lang);
+        const place = translateSlot(extractTime(lang === "en" ? m[2] : m[1], lang).clean, lang);
+        const cond = translateSlot((lang === "en" ? m[1] : m[2]).replace(/ing$/i, ""), lang);
         return {
           confidence: 96,
           id: `Apakah di ${cap(place.id)} ${cond.id}${t ? " " + t.id : ""}?`,
@@ -660,7 +717,10 @@
       name: "Apakah [Subjek] [Sifat]?",
       id: [/^apakah\s+(.+?)\s+(pedas|manis|enak|mahal|murah|halal|aman|berbahaya|jauh|dekat|dingin|panas|buka|tutup|gratis|penuh|ramai|besar|kecil|baru|lama|sulit|mudah)\??$/i],
       en: [/^is\s+(.+?)\s+(spicy|sweet|delicious|expensive|cheap|halal|safe|dangerous|far|near|cold|hot|open|closed|free|full|crowded|big|small|new|old|difficult|easy)\??$/i],
-      jp: [/^(.+?)は(辛い|甘い|美味しい|高い|安い|安全|危ない|遠い|近い|冷たい|熱い|無料|大きい|小さい|難しい|簡単)ですか[？?]?$/],
+      jp: [
+        /^(.+?)は(辛い|甘い|美味しい|高い|安い|安全|危ない|遠い|近い|冷たい|熱い|無料|大きい|小さい|難しい|簡単)ですか[？?]?$/,
+        /^(.+?)\s+wa\s+(karai|amai|oishii|takai|yasui|anzen|abunai|tooi|chikai|tsumetai|atsui|muryou|ookii|chiisai|muzukashii|kantan|haraaru)\s+desu\s*ka\??$/i
+      ],
       run: (m, lang) => {
         const subj = translateSlot(m[1], lang);
         const adj = translateSlot(m[2], lang);
@@ -670,23 +730,18 @@
           en: `Is ${subj.en} ${adj.en}?`,
           jp: `${subj.jp}は${adj.jp}ですか？`,
           kana: `${subj.kana}は${adj.kana}ですか？`,
-          romaji: `${cap(subj.romaji)} wa ${adj.romaji} desu ka?`
+          romaji: `${cap(subj.romaji)} wa ${adj.romaji} desu ka?`,
+          note: subj.correctionNote || adj.correctionNote
         };
       }
     },
 
-    // --- ROUTES, DIRECTIONS & TRANSIT (MULTI-SLOT!) ---
+    // --- ROUTES, DIRECTIONS & TRANSIT ---
     {
       name: "Cara Pergi dari A ke B",
-      id: [
-        /^(?:bagaimana|gimana)\s+cara\s+(?:pergi\s+)?ke\s+(.+?)\s+dari\s+(.+?)\??$/i,
-        /^(?:bagaimana|gimana)\s+cara\s+(?:pergi\s+)?dari\s+(.+?)\s+ke\s+(.+?)\??$/i
-      ],
-      en: [
-        /^how\s+(?:do\s+i|can\s+i)\s+get\s+to\s+(.+?)\s+from\s+(.+?)\??$/i,
-        /^how\s+(?:do\s+i|can\s+i)\s+get\s+from\s+(.+?)\s+to\s+(.+?)\??$/i
-      ],
-      jp: [/^(.+?)から(.+?)までどうやって行きますか[？?]?$/],
+      id: [/^(?:bagaimana|gimana)\s+cara\s+(?:pergi\s+)?ke\s+(.+?)\s+dari\s+(.+?)\??$/i, /^(?:bagaimana|gimana)\s+cara\s+(?:pergi\s+)?dari\s+(.+?)\s+ke\s+(.+?)\??$/i],
+      en: [/^how\s+(?:do\s+i|can\s+i)\s+get\s+to\s+(.+?)\s+from\s+(.+?)\??$/i, /^how\s+(?:do\s+i|can\s+i)\s+get\s+from\s+(.+?)\s+to\s+(.+?)\??$/i],
+      jp: [/^(.+?)から(.+?)までどうやって行きますか[？?]?$/, /^(.+?)\s+kara\s+(.+?)\s+made\s+douyatte\s+ikimasu\s*ka\??$/i],
       run: (m, lang, rawText) => {
         const isFromFirst = lang === "jp" || /\bdari\b.*\bke\b|\bfrom\b.*\bto\b/i.test(rawText);
         const orig = translateSlot(isFromFirst ? m[1] : m[2], lang);
@@ -705,7 +760,7 @@
       name: "Cara Pergi ke Tujuan",
       id: [/^(?:bagaimana|gimana)\s+cara\s+(?:pergi\s+)?ke\s+(.+?)\??$/i],
       en: [/^how\s+(?:do\s+i|can\s+i)\s+get\s+to\s+(?:the\s+)?(.+?)\??$/i],
-      jp: [/^(.+?)までどうやって行きますか[？?]?$/],
+      jp: [/^(.+?)までどうやって行きますか[？?]?$/, /^(.+?)\s+made\s+douyatte\s+ikimasu\s*ka\??$/i],
       run: (m, lang) => {
         const dest = translateSlot(m[1], lang);
         return {
@@ -719,23 +774,13 @@
       }
     },
     {
-      name: "Durasi Perjalanan (Berapa Lama)",
-      id: [
-        /^berapa\s+lama\s+dari\s+(.+?)\s+ke\s+(.+?)\??$/i,
-        /^berapa\s+lama\s+(?:perjalanan\s+)?ke\s+(.+?)\??$/i
-      ],
-      en: [
-        /^how\s+long\s+(?:does\s+it\s+take\s+)?from\s+(.+?)\s+to\s+(.+?)\??$/i,
-        /^how\s+long\s+(?:does\s+it\s+take\s+)?to\s+(?:get\s+to\s+)?(.+?)\??$/i
-      ],
-      jp: [
-        /^(.+?)から(.+?)までどのくらいかかりますか[？?]?$/,
-        /^(.+?)までどのくらいかかりますか[？?]?$/
-      ],
+      name: "Durasi Perjalanan",
+      id: [/^berapa\s+lama\s+dari\s+(.+?)\s+ke\s+(.+?)\??$/i, /^berapa\s+lama\s+(?:perjalanan\s+)?ke\s+(.+?)\??$/i],
+      en: [/^how\s+long\s+(?:does\s+it\s+take\s+)?from\s+(.+?)\s+to\s+(.+?)\??$/i, /^how\s+long\s+(?:does\s+it\s+take\s+)?to\s+(?:get\s+to\s+)?(.+?)\??$/i],
+      jp: [/^(.+?)から(.+?)までどのくらいかかりますか[？?]?$/, /^(.+?)までどのくらいかかりますか[？?]?$/],
       run: (m, lang) => {
         if (m[2]) {
-          const orig = translateSlot(m[1], lang);
-          const dest = translateSlot(m[2], lang);
+          const orig = translateSlot(m[1], lang), dest = translateSlot(m[2], lang);
           return {
             confidence: 96,
             id: `Berapa lama dari ${cap(orig.id)} ke ${cap(dest.id)}?`,
@@ -763,7 +808,6 @@
       jp: [/^(.+?)は何時に(開きます|閉まります|出発します|到着します)か[？?]?$/],
       run: (m, lang) => {
         const subj = translateSlot(m[1], lang);
-        const actRaw = m[2].toLowerCase();
         const ACTS = {
           buka: { id: "buka", en: "open", jp: "開きます", kana: "あきます", rom: "akimasu" },
           open: { id: "buka", en: "open", jp: "開きます", kana: "あきます", rom: "akimasu" },
@@ -780,7 +824,7 @@
           arrive: { id: "tiba", en: "arrive", jp: "到着します", kana: "とうちゃくします", rom: "touchaku shimasu" },
           "到着します": { id: "tiba", en: "arrive", jp: "到着します", kana: "とうちゃくします", rom: "touchaku shimasu" }
         };
-        const A = ACTS[actRaw] || ACTS.buka;
+        const A = ACTS[m[2].toLowerCase()] || ACTS.buka;
         return {
           confidence: 97,
           id: `Jam berapa ${subj.id} ${A.id}?`,
@@ -811,12 +855,12 @@
       }
     },
 
-    // --- STANDARD CORE SURVIVAL TEMPLATES ---
+    // --- SURVIVAL TEMPLATES (KANA + KANJI + ROMAJI!) ---
     {
       name: "Menanyakan Lokasi",
       id: [/^(?:permisi[,\s]*)?(?:di\s*mana|dimana)\s+(.+?)\??$/i, /^(.+?)\s+ada\s+di\s*mana\??$/i],
       en: [/^(?:excuse me[,\s]*)?where\s+(?:is|are)\s+(?:the\s+)?(.+?)\??$/i],
-      jp: [/^(.+?)はどこ(?:ですか|にありますか)?[？?]?$/],
+      jp: [/^(.+?)はどこ(?:ですか|にありますか)?[？?]?$/, /^(.+?)\s+wa\s+doko\s+(?:desu\s*ka)?\??$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -825,7 +869,8 @@
           en: `Where is the ${s.en}?`,
           jp: `${s.jp}はどこですか？`,
           kana: `${s.kana}はどこですか？`,
-          romaji: `${cap(s.romaji)} wa doko desu ka?`
+          romaji: `${cap(s.romaji)} wa doko desu ka?`,
+          note: s.correctionNote
         };
       }
     },
@@ -833,7 +878,7 @@
       name: "Ingin Pergi ke Tempat",
       id: [/^(?:saya|aku|gw|gue)\s+(?:mau|ingin|pengen|akan)\s+(?:pergi\s+)?ke\s+(.+)$/i, /^tolong\s+antar\s+(?:saya\s+)?ke\s+(.+)$/i],
       en: [/^i\s+(?:want|would like|will)\s+(?:to\s+)?go\s+to\s+(?:the\s+)?(.+)$/i, /^please\s+take\s+me\s+to\s+(?:the\s+)?(.+)$/i],
-      jp: [/^(?:私は)?(.+?)に行きたい(?:です)?[。.]?$/],
+      jp: [/^(?:私は)?(.+?)に行きたい(?:です)?[。.]?$/, /^(?:watashi\s+wa\s+)?(.+?)\s+ni\s+ikitai(?:\s+desu)?\.?$/i],
       run: (m, lang, rawText) => {
         const t = extractTime(rawText, lang).time;
         const s = translateSlot(extractTime(m[1], lang).clean, lang);
@@ -843,7 +888,8 @@
           en: `I want to go to ${s.en}${t ? " " + t.en : ""}.`,
           jp: `${t ? t.jp + "、" : ""}${s.jp}に行きたいです。`,
           kana: `${t ? t.kana + "、" : ""}${s.kana}にいきたいです。`,
-          romaji: `${t ? cap(t.romaji) + ", " : ""}${s.romaji} ni ikitai desu.`
+          romaji: `${t ? cap(t.romaji) + ", " : ""}${s.romaji} ni ikitai desu.`,
+          note: s.correctionNote
         };
       }
     },
@@ -851,7 +897,7 @@
       name: "Membutuhkan Sesuatu",
       id: [/^(?:saya|aku|gw|gue)\s+(?:butuh|perlu|membutuhkan)\s+(.+)$/i],
       en: [/^i\s+need\s+(?:a\s+|an\s+|some\s+|the\s+)?(.+)$/i],
-      jp: [/^(?:私は)?(.+?)が必要(?:です)?[。.]?$/],
+      jp: [/^(?:私は)?(.+?)が必要(?:です)?[。.]?$/, /^(.+?)\s+ga\s+hitsuyou(?:\s+desu)?\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -860,7 +906,8 @@
           en: `I need ${s.en}.`,
           jp: `${s.jp}が必要です。`,
           kana: `${s.kana}がひつようです。`,
-          romaji: `${cap(s.romaji)} ga hitsuyou desu.`
+          romaji: `${cap(s.romaji)} ga hitsuyou desu.`,
+          note: s.correctionNote
         };
       }
     },
@@ -868,7 +915,7 @@
       name: "Memanggil Darurat / Layanan",
       id: [/^(?:tolong|mohon)\s+panggil(?:kan)?\s+(.+)$/i],
       en: [/^please\s+call\s+(?:a\s+|an\s+|the\s+)?(.+)$/i],
-      jp: [/^(.+?)を呼んでください[。！!.]?$/],
+      jp: [/^(.+?)を呼んでください[。！!.]?$/, /^(.+?)\s+(?:wo|o)\s+yonde\s+kudasai!?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -877,7 +924,8 @@
           en: `Please call ${s.en}!`,
           jp: `${s.jp}を呼んでください！`,
           kana: `${s.kana}をよんでください！`,
-          romaji: `${cap(s.romaji)} wo yonde kudasai!`
+          romaji: `${cap(s.romaji)} wo yonde kudasai!`,
+          note: s.correctionNote
         };
       }
     },
@@ -885,7 +933,7 @@
       name: "Alergi Makanan / Obat",
       id: [/^(?:saya|aku|gw|gue)\s+(?:punya\s+)?alergi\s+(?:terhadap\s+|sama\s+)?(.+)$/i],
       en: [/^i\s+(?:am|'m)\s+allergic\s+to\s+(.+)$/i, /^i\s+have\s+(?:a|an)\s+(.+?)\s+allergy$/i],
-      jp: [/^(?:私は)?(.+?)アレルギーがあります[。.]?$/],
+      jp: [/^(?:私は)?(.+?)アレルギーがあります[。.]?$/, /^(.+?)\s+arerugii\s+ga\s+arimasu\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -894,7 +942,8 @@
           en: `I am allergic to ${s.en}.`,
           jp: `${s.jp}アレルギーがあります。`,
           kana: `${s.kana}あれるぎーがあります。`,
-          romaji: `${cap(s.romaji)} arerugii ga arimasu.`
+          romaji: `${cap(s.romaji)} arerugii ga arimasu.`,
+          note: s.correctionNote
         };
       }
     },
@@ -902,7 +951,7 @@
       name: "Tidak Bisa Makan (Pantangan)",
       id: [/^(?:saya|aku|gw|gue)\s+(?:tidak|gak|ga|nggak)\s+bisa\s+makan\s+(.+)$/i],
       en: [/^i\s+(?:can't|cannot|can not)\s+eat\s+(.+)$/i],
-      jp: [/^(?:私は)?(.+?)(?:は|を)食べられません[。.]?$/],
+      jp: [/^(?:私は)?(.+?)(?:は|を)食べられません[。.]?$/, /^(.+?)\s+(?:wa|wo|o)\s+taberaremasen\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -911,7 +960,8 @@
           en: `I cannot eat ${s.en}.`,
           jp: `${s.jp}は食べられません。`,
           kana: `${s.kana}はたべられません。`,
-          romaji: `${cap(s.romaji)} wa taberaremasen.`
+          romaji: `${cap(s.romaji)} wa taberaremasen.`,
+          note: s.correctionNote
         };
       }
     },
@@ -919,7 +969,7 @@
       name: "Menanyakan Kandungan Makanan",
       id: [/^apakah\s+(?:ini|makanan ini)\s+(?:mengandung|ada|pakai)\s+(.+?)\??$/i],
       en: [/^does\s+(?:this|it)\s+(?:contain|have)\s+(.+?)\??$/i],
-      jp: [/^(?:これに)?(.+?)は入っていますか[？?]?$/],
+      jp: [/^(?:これに)?(.+?)は入っていますか[？?]?$/, /^(?:kore\s+ni\s+)?(.+?)\s+(?:wa|ga)\s+haitte\s*imasu\s*ka\??$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -928,7 +978,8 @@
           en: `Does this contain ${s.en}?`,
           jp: `これに${s.jp}は入っていますか？`,
           kana: `これに${s.kana}ははいっていますか？`,
-          romaji: `Kore ni ${s.romaji} wa haitte imasu ka?`
+          romaji: `Kore ni ${s.romaji} wa haitte imasu ka?`,
+          note: s.correctionNote
         };
       }
     },
@@ -936,7 +987,7 @@
       name: "Menanyakan Harga",
       id: [/^berapa\s+(?:harga\s+)?(.+?)\??$/i, /^(.+?)\s+berapa(?:\s+harganya)?\??$/i],
       en: [/^how\s+much\s+(?:is|are)\s+(.+?)\??$/i],
-      jp: [/^(.+?)はいくらですか[？?]?$/],
+      jp: [/^(.+?)はいくらですか[？?]?$/, /^(.+?)\s+wa\s+ikura\s+desu\s*ka\??$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -945,7 +996,8 @@
           en: `How much is ${s.en}?`,
           jp: `${s.jp}はいくらですか？`,
           kana: `${s.kana}はいくらですか？`,
-          romaji: `${cap(s.romaji)} wa ikura desu ka?`
+          romaji: `${cap(s.romaji)} wa ikura desu ka?`,
+          note: s.correctionNote
         };
       }
     },
@@ -953,7 +1005,7 @@
       name: "Kehilangan Barang",
       id: [/^(?:saya|aku|gw|gue)\s+kehilangan\s+(.+)$/i, /^(.+?)\s+(?:saya|aku|gw)\s+hilang$/i],
       en: [/^i\s+lost\s+(?:my\s+)?(.+)$/i],
-      jp: [/^(.+?)をなくしました[。.]?$/],
+      jp: [/^(.+?)をなくしました[。.]?$/, /^(.+?)\s+(?:wo|o)\s+nakushimashita\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -962,7 +1014,8 @@
           en: `I lost my ${s.en}.`,
           jp: `${s.jp}をなくしました。`,
           kana: `${s.kana}をなくしました。`,
-          romaji: `${cap(s.romaji)} wo nakushimashita.`
+          romaji: `${cap(s.romaji)} wo nakushimashita.`,
+          note: s.correctionNote
         };
       }
     },
@@ -970,7 +1023,7 @@
       name: "Bagian Tubuh Sakit",
       id: [/^(.+?)\s+(?:saya|aku|gw)\s+sakit$/i, /^(?:saya|aku|gw)\s+sakit\s+(.+)$/i],
       en: [/^my\s+(.+?)\s+hurts?$/i, /^i\s+have\s+a\s+(.+?)\s+(?:ache|pain)$/i],
-      jp: [/^(.+?)が痛いです[。.]?$/],
+      jp: [/^(.+?)が痛いです[。.]?$/, /^(.+?)\s+ga\s+itai(?:\s+desu)?\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -979,7 +1032,8 @@
           en: `My ${s.en} hurts.`,
           jp: `${s.jp}が痛いです。`,
           kana: `${s.kana}がいたいです。`,
-          romaji: `${cap(s.romaji)} ga itai desu.`
+          romaji: `${cap(s.romaji)} ga itai desu.`,
+          note: s.correctionNote
         };
       }
     },
@@ -987,7 +1041,7 @@
       name: "Menanyakan Ketersediaan",
       id: [/^(?:apakah\s+)?ada\s+(.+?)(?:\s+di\s*sini|\s+dekat\s+sini)?\??$/i],
       en: [/^(?:is|are)\s+there\s+(?:a\s+|an\s+|any\s+)?(.+?)(?:\s+here|\s+nearby)?\??$/i, /^do\s+you\s+have\s+(?:a\s+|an\s+|any\s+)?(.+?)\??$/i],
-      jp: [/^(?:ここに|近くに)?(.+?)はありますか[？?]?$/],
+      jp: [/^(?:ここに|近くに)?(.+?)はありますか[？?]?$/, /^(?:koko\s+ni\s+)?(.+?)\s+(?:wa|ga)\s+arimasu\s*ka\??$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -996,7 +1050,8 @@
           en: `Is there ${s.en} here?`,
           jp: `ここに${s.jp}はありますか？`,
           kana: `ここに${s.kana}はありますか？`,
-          romaji: `Koko ni ${s.romaji} wa arimasu ka?`
+          romaji: `Koko ni ${s.romaji} wa arimasu ka?`,
+          note: s.correctionNote
         };
       }
     },
@@ -1004,7 +1059,7 @@
       name: "Ingin Makan / Minum / Membeli",
       id: [/^(?:saya|aku|gw|gue)\s+(?:mau|ingin|pengen)\s+(makan|minum|beli|membeli)\s+(.+)$/i],
       en: [/^i\s+(?:want|would like)\s+to\s+(eat|drink|buy)\s+(?:a\s+|an\s+|some\s+)?(.+)$/i],
-      jp: [/^(?:私は)?(.+?)を(食べたい|飲みたい|買いたい)(?:です)?[。.]?$/],
+      jp: [/^(?:私は)?(.+?)を(食べたい|飲みたい|買いたい)(?:です)?[。.]?$/, /^(.+?)\s+(?:wo|o)\s+(tabetai|nomitai|kaitai)(?:\s+desu)?\.?$/i],
       run: (m, lang) => {
         const verbRaw = (lang === "jp" ? m[2] : m[1]).toLowerCase();
         const obj = translateSlot(lang === "jp" ? m[1] : m[2], lang);
@@ -1012,13 +1067,16 @@
           makan: { id: "makan", en: "eat", jp: "食べたい", kana: "たべたい", rom: "tabetai" },
           eat: { id: "makan", en: "eat", jp: "食べたい", kana: "たべたい", rom: "tabetai" },
           "食べたい": { id: "makan", en: "eat", jp: "食べたい", kana: "たべたい", rom: "tabetai" },
+          tabetai: { id: "makan", en: "eat", jp: "食べたい", kana: "たべたい", rom: "tabetai" },
           minum: { id: "minum", en: "drink", jp: "飲みたい", kana: "のみたい", rom: "nomitai" },
           drink: { id: "minum", en: "drink", jp: "飲みたい", kana: "のみたい", rom: "nomitai" },
           "飲みたい": { id: "minum", en: "drink", jp: "飲みたい", kana: "のみたい", rom: "nomitai" },
+          nomitai: { id: "minum", en: "drink", jp: "飲みたい", kana: "のみたい", rom: "nomitai" },
           beli: { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" },
           membeli: { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" },
           buy: { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" },
-          "買いたい": { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" }
+          "買いたい": { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" },
+          kaitai: { id: "membeli", en: "buy", jp: "買いたい", kana: "かいたい", rom: "kaitai" }
         }[verbRaw];
         return {
           confidence: 96,
@@ -1026,7 +1084,8 @@
           en: `I want to ${V.en} ${obj.en}.`,
           jp: `${obj.jp}を${V.jp}です。`,
           kana: `${obj.kana}を${V.kana}です。`,
-          romaji: `${cap(obj.romaji)} wo ${V.rom} desu.`
+          romaji: `${cap(obj.romaji)} wo ${V.rom} desu.`,
+          note: obj.correctionNote
         };
       }
     },
@@ -1034,7 +1093,7 @@
       name: "Meminta Sesuatu (Kudasai)",
       id: [/^(?:tolong\s+)?(?:minta|beri saya|kasih saya)\s+(.+)$/i],
       en: [/^please\s+give\s+me\s+(?:a\s+|an\s+|some\s+)?(.+)$/i, /^(.+?),?\s+please$/i],
-      jp: [/^(.+?)をください[。.]?$/],
+      jp: [/^(.+?)をください[。.]?$/, /^(.+?)\s+(?:wo|o)?\s*kudasai\.?$/i],
       run: (m, lang) => {
         const s = translateSlot(m[1], lang);
         return {
@@ -1043,7 +1102,8 @@
           en: `${cap(s.en)}, please.`,
           jp: `${s.jp}をください。`,
           kana: `${s.kana}をください。`,
-          romaji: `${cap(s.romaji)} wo kudasai.`
+          romaji: `${cap(s.romaji)} wo kudasai.`,
+          note: s.correctionNote
         };
       }
     },
@@ -1085,9 +1145,9 @@
       name: "Menyukai / Tidak Menyukai",
       id: [/^(?:saya|aku|gw|gue)\s+(tidak\s+)?suka\s+(.+)$/i],
       en: [/^i\s+(don't\s+|do not\s+)?like\s+(.+)$/i],
-      jp: [/^(?:私は)?(.+?)が(好き|嫌い)(?:です)?[。.]?$/],
+      jp: [/^(?:私は)?(.+?)が(好き|嫌い)(?:です)?[。.]?$/, /^(.+?)\s+ga\s+(suki|kirai)(?:\s+desu)?\.?$/i],
       run: (m, lang) => {
-        const isNeg = lang === "jp" ? m[2] === "嫌い" : Boolean(m[1]);
+        const isNeg = lang === "jp" ? (m[2] === "嫌い" || m[2].toLowerCase() === "kirai") : Boolean(m[1]);
         const s = translateSlot(lang === "jp" ? m[1] : m[2], lang);
         return {
           confidence: 96,
@@ -1128,19 +1188,15 @@
         if (isName) {
           return {
             confidence: 96,
-            id: `Nama saya ${cap(s.id)}.`,
-            en: `My name is ${cap(s.en)}.`,
-            jp: `私の名前は${s.jp}です。`,
-            kana: `わたしのなまえは${s.kana}です。`,
+            id: `Nama saya ${cap(s.id)}.`, en: `My name is ${cap(s.en)}.`,
+            jp: `私の名前は${s.jp}です。`, kana: `わたしのなまえは${s.kana}です。`,
             romaji: `Watashi no namae wa ${s.romaji} desu.`
           };
         }
         return {
           confidence: 96,
-          id: `Saya berasal dari ${cap(s.id)}.`,
-          en: `I am from ${cap(s.en)}.`,
-          jp: `私は${s.jp}から来ました。`,
-          kana: `わたしは${s.kana}からきました。`,
+          id: `Saya berasal dari ${cap(s.id)}.`, en: `I am from ${cap(s.en)}.`,
+          jp: `私は${s.jp}から来ました。`, kana: `わたしは${s.kana}からきました。`,
           romaji: `Watashi wa ${s.romaji} kara kimashita.`
         };
       }
@@ -1154,10 +1210,8 @@
         const s = translateSlot(m[1], lang);
         return {
           confidence: 96,
-          id: `Saya sedang belajar ${s.id}.`,
-          en: `I am studying ${s.en}.`,
-          jp: `私は${s.jp}を勉強しています。`,
-          kana: `わたしは${s.kana}をべんきょうしています。`,
+          id: `Saya sedang belajar ${s.id}.`, en: `I am studying ${s.en}.`,
+          jp: `私は${s.jp}を勉強しています。`, kana: `わたしは${s.kana}をべんきょうしています。`,
           romaji: `Watashi wa ${s.romaji} wo benkyou shite imasu.`
         };
       }
@@ -1190,10 +1244,8 @@
         }[vRaw];
         return {
           confidence: 96,
-          id: `Di mana saya bisa ${V.id} ${obj.id}?`,
-          en: `Where can I ${V.en} ${obj.en}?`,
-          jp: `どこで${obj.jp}を${V.jp}か？`,
-          kana: `どこで${obj.kana}を${V.kana}か？`,
+          id: `Di mana saya bisa ${V.id} ${obj.id}?`, en: `Where can I ${V.en} ${obj.en}?`,
+          jp: `どこで${obj.jp}を${V.jp}か？`, kana: `どこで${obj.kana}を${V.kana}か？`,
           romaji: `Doko de ${obj.romaji} wo ${V.rom} ka?`
         };
       }
@@ -1201,8 +1253,28 @@
   ];
 
   // --------------------------------------------------------------------------
-  // 6. TOKENIZER & SMART GRAMMAR-AWARE CLAUSE BUILDER (LAYER 4)
+  // 6. TOKENIZER & CLEAN GRAMMAR FALLBACK (NEVER LEAKS WA/DESU/KA AS GARBAGE!)
   // --------------------------------------------------------------------------
+  const ROMAJI_PARTICLES = {
+    "wa": { jp: "は", en: "[topic]", id: "[topik]", particle: true },
+    "ga": { jp: "が", en: "[subject]", id: "[subjek]", particle: true },
+    "wo": { jp: "を", en: "[object]", id: "[objek]", particle: true },
+    "o": { jp: "を", en: "[object]", id: "[objek]", particle: true },
+    "ni": { jp: "に", en: "to/at", id: "ke/di", particle: true },
+    "de": { jp: "で", en: "at/by", id: "di/dengan", particle: true },
+    "no": { jp: "の", en: "of", id: "dari", particle: true },
+    "e": { jp: "へ", en: "toward", id: "ke", particle: true },
+    "to": { jp: "と", en: "and/with", id: "dan/dengan", particle: true },
+    "mo": { jp: "も", en: "also", id: "juga", particle: true },
+    "ka": { jp: "か", en: "?", id: "?", particle: true },
+    "desu": { jp: "です", en: "[is]", id: "[adalah]", particle: true },
+    "desuka": { jp: "ですか", en: "?", id: "?", particle: true },
+    "masu": { jp: "ます", en: "[polite]", id: "[sopan]", particle: true },
+    "kara": { jp: "から", en: "from", id: "dari", particle: true },
+    "made": { jp: "まで", en: "until", id: "sampai", particle: true },
+    "kudasai": { jp: "ください", en: "please", id: "tolong", particle: true }
+  };
+
   function tokenOverlapScore(a, b) {
     const wa = norm(a).split(" ").filter(Boolean);
     const wb = norm(b).split(" ").filter(Boolean);
@@ -1216,15 +1288,19 @@
   function glossTokens(text, lang) {
     const tokens = [];
     if (lang === "jp") {
-      let s = text.replace(/[。？！?!.,、\s]+/g, "");
-      if (!hasJapaneseScript(s)) {
+      if (!hasJapaneseScript(text)) {
         norm(text).split(" ").filter(Boolean).forEach((w) => {
-          const hit = LEX_BY_ROMAJI.get(w);
+          if (ROMAJI_PARTICLES[w]) {
+            const pt = ROMAJI_PARTICLES[w];
+            tokens.push({ src: w, jp: pt.jp, kana: pt.jp, romaji: w, en: pt.en, id: pt.id, found: true, particle: true });
+            return;
+          }
+          const hit = LEX_BY_ROMAJI.get(w) || (fuzzyMapLookup(LEX_BY_ROMAJI, w) || {}).item;
           if (hit) {
             const p = extractPrimary(hit);
             tokens.push({ src: w, ...p, found: true });
           } else {
-            const k = romajiToKana(w, false);
+            const k = romajiWordToKana(w, false);
             tokens.push({ src: w, jp: k, kana: k, romaji: w, en: w, id: w, found: false });
           }
         });
@@ -1244,7 +1320,7 @@
         "か": { romaji: "ka", en: "?", id: "?" },
         "から": { romaji: "kara", en: "from", id: "dari" },
         "まで": { romaji: "made", en: "until / to", id: "sampai" },
-        "です": { romaji: "desu", en: "is / am", id: "adalah" },
+        "です": { romaji: "desu", en: "[adalah]", id: "[adalah]" },
         "どう": { romaji: "dou", en: "how", id: "bagaimana" },
         "ください": { romaji: "kudasai", en: "please", id: "tolong" },
         "あります": { romaji: "arimasu", en: "have / exist", id: "ada" },
@@ -1252,6 +1328,7 @@
         "います": { romaji: "imasu", en: "is (living)", id: "ada" }
       };
 
+      let s = text.replace(/[。？！?!.,、\s]+/g, "");
       let i = 0;
       while (i < s.length) {
         let matched = null, matchLen = 0;
@@ -1282,7 +1359,6 @@
       return tokens;
     }
 
-    // ID or EN longest-match (up to 3 words) with Indonesian stemmer support
     const map = lang === "id" ? LEX_BY_ID : LEX_BY_EN;
     const words = norm(text).split(" ").filter(Boolean);
     const STOP_SKIP = new Set(["the", "a", "an", "adalah", "yang"]);
@@ -1292,11 +1368,11 @@
       for (let span = Math.min(3, words.length - i); span >= 1; span--) {
         const phrase = words.slice(i, i + span).join(" ");
         let hit = map.get(phrase);
-        if (!hit && span === 1 && lang === "id" && ID_STEM_MAP[phrase]) {
-          hit = map.get(ID_STEM_MAP[phrase]);
-        }
-        if (!hit && span === 1 && lang === "en" && phrase.endsWith("s")) {
-          hit = map.get(phrase.slice(0, -1));
+        if (!hit && span === 1 && lang === "id" && ID_STEM_MAP[phrase]) hit = map.get(ID_STEM_MAP[phrase]);
+        if (!hit && span === 1 && lang === "en" && phrase.endsWith("s")) hit = map.get(phrase.slice(0, -1));
+        if (!hit && span === 1) {
+          const fz = fuzzyMapLookup(map, phrase);
+          if (fz) hit = fz.item;
         }
         if (hit) {
           const p = extractPrimary(hit);
@@ -1310,7 +1386,7 @@
       } else {
         const w = words[i];
         if (!STOP_SKIP.has(w)) {
-          const kata = romajiToKana(w, true);
+          const kata = romajiWordToKana(w, true);
           tokens.push({ src: w, jp: kata, kana: kata, romaji: w, en: w, id: w, found: false });
         }
       }
@@ -1322,36 +1398,29 @@
   function buildGrammarFallback(text, lang) {
     const tokens = glossTokens(text, lang);
     const matchedCount = tokens.filter((t) => t.found).length;
-    const isQuestion = /[?？]$/.test(text) || /^(apakah|bagaimana|gimana|di mana|dimana|berapa|jam berapa|siapa|kapan|apa|kenapa|mengapa|where|what|how|who|when|why|can|may|do|does|is|are)\b/i.test(text);
+    const isQuestion = /[?？]$/.test(text) || /\bka\b$/i.test(norm(text)) || /^(apakah|bagaimana|gimana|di mana|dimana|berapa|jam berapa|siapa|kapan|apa|kenapa|mengapa|where|what|how|who|when|why|can|may|do|does|is|are)\b/i.test(text);
 
     if (lang === "jp") {
-      const meaningful = tokens.filter((t) => !t.particle || !t.en.startsWith("["));
+      const meaningful = tokens.filter((t) => !t.particle || (t.en && !t.en.startsWith("[") && t.en !== "?"));
+      const rawId = meaningful.map((t) => t.id).join(" ").trim();
+      const rawEn = meaningful.map((t) => t.en).join(" ").trim();
       return {
-        outId: cap(meaningful.map((t) => t.id).join(" ").replace(/\s+\?/g, "?")),
-        outEn: cap(meaningful.map((t) => t.en).join(" ").replace(/\s+\?/g, "?")),
-        outJp: hasJapaneseScript(text) ? text : tokens.map((t) => t.jp).join(""),
-        outKana: tokens.map((t) => t.kana).join(""),
-        outRomaji: cap(tokens.map((t) => t.romaji).join(" ")),
+        outId: cap((isQuestion ? "Apakah " : "") + rawId) + (isQuestion ? "?" : "."),
+        outEn: cap(rawEn) + (isQuestion ? "?" : "."),
+        outJp: hasJapaneseScript(text) ? text : tokens.map((t) => t.jp).join("") + (isQuestion ? "？" : "。"),
+        outKana: tokens.map((t) => t.kana).join("") + (isQuestion ? "？" : "。"),
+        outRomaji: cap(tokens.map((t) => t.romaji).join(" ")) + (isQuestion ? "?" : "."),
         tokens,
         matchedCount
       };
     }
 
-    // Reorder prepositional phrases (di X -> Xで, ke X -> Xに, dari X -> Xから) and move Time to front for Japanese!
     const timeTokens = [];
-    const jpChunks = [];
-    const kanaChunks = [];
-    const romChunks = [];
-    const enWords = [];
-    const idWords = [];
+    const jpChunks = [], kanaChunks = [], romChunks = [], enWords = [], idWords = [];
 
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
-      if (t.isTime) {
-        timeTokens.push(t);
-        continue;
-      }
-      // Preposition + Next noun in ID/EN -> Postposition in JP!
+      if (t.isTime) { timeTokens.push(t); continue; }
       if ((t.src === "di" || t.src === "in" || t.src === "at" || t.src === "ke" || t.src === "to" || t.src === "dari" || t.src === "from" || t.src === "dengan" || t.src === "with") && i + 1 < tokens.length) {
         const nxt = tokens[i + 1];
         const partJp = (t.src === "ke" || t.src === "to") ? "に" : (t.src === "dari" || t.src === "from") ? "から" : (t.src === "dengan" || t.src === "with") ? "と" : "で";
@@ -1364,10 +1433,7 @@
         i += 1;
         continue;
       }
-      // Skip standalone "apakah" (handled by か？ at end)
-      if (t.src === "apakah") {
-        continue;
-      }
+      if (t.src === "apakah") continue;
       jpChunks.push(t.jp);
       kanaChunks.push(t.kana);
       romChunks.push(t.romaji);
@@ -1381,17 +1447,19 @@
     const enTimeSuffix = timeTokens.length ? " " + timeTokens.map((t) => t.en).join(" ") : "";
     const idTimeSuffix = timeTokens.length ? " " + timeTokens.map((t) => t.id).join(" ") : "";
 
-    const outEn = lang === "en" ? cap(text) : cap((enWords.join(" ") + enTimeSuffix).trim()) + (isQuestion && !/\?$/.test(text) ? "?" : "");
-    const outId = lang === "id" ? cap(text) : cap((idWords.join(" ") + idTimeSuffix).trim()) + (isQuestion && !/\?$/.test(text) ? "?" : "");
-    const outJp = (jpPrefix + jpChunks.join(" ")).trim() + (isQuestion ? "ですか？" : "。");
-    const outKana = (kanaPrefix + kanaChunks.join(" ")).trim() + (isQuestion ? "ですか？" : "。");
-    const outRomaji = cap((romPrefix + romChunks.join(" ")).trim()) + (isQuestion ? " desu ka?" : ".");
-
-    return { outId, outEn, outJp, outKana, outRomaji, tokens, matchedCount };
+    return {
+      outEn: lang === "en" ? cap(text) : cap((enWords.join(" ") + enTimeSuffix).trim()) + (isQuestion && !/\?$/.test(text) ? "?" : ""),
+      outId: lang === "id" ? cap(text) : cap((idWords.join(" ") + idTimeSuffix).trim()) + (isQuestion && !/\?$/.test(text) ? "?" : ""),
+      outJp: (jpPrefix + jpChunks.join(" ")).trim() + (isQuestion ? "ですか？" : "。"),
+      outKana: (kanaPrefix + kanaChunks.join(" ")).trim() + (isQuestion ? "ですか？" : "。"),
+      outRomaji: cap((romPrefix + romChunks.join(" ")).trim()) + (isQuestion ? " desu ka?" : "."),
+      tokens,
+      matchedCount
+    };
   }
 
   // --------------------------------------------------------------------------
-  // 7. MAIN TRANSLATE FUNCTION
+  // 7. MAIN INSTANT TRANSLATE FUNCTION
   // --------------------------------------------------------------------------
   function translate(rawText, sourceLang) {
     if (!LEX_BY_ID.size) initIndices();
@@ -1401,90 +1469,75 @@
     const lang = !sourceLang || sourceLang === "auto" ? detectLang(text) : sourceLang;
     const cleaned = norm(text);
 
-    // LAYER 1A: Exact match against Phrasebook + Examples
-    let bestFuzzy = null;
-    let bestScore = 0;
+    // LAYER 1A: Exact match
+    let bestFuzzy = null, bestScore = 0;
     for (const item of ALL_SENTENCES) {
       const targetStr = lang === "id" ? item.id : lang === "en" ? item.en : item.jp;
       const nTarget = norm(targetStr);
       if (nTarget === cleaned || (lang === "jp" && (norm(item.kana) === cleaned || norm(item.romaji) === cleaned))) {
         return {
-          detectedLang: lang,
-          mode: item.source || "Kalimat Terverifikasi",
-          confidence: 100,
+          detectedLang: lang, mode: item.source || "Kalimat Terverifikasi", confidence: 100,
           id: item.id, en: item.en, jp: item.jp, kana: item.kana, romaji: item.romaji,
-          note: item.note || "",
-          tokens: glossTokens(item.jp, "jp")
+          note: item.note || "", tokens: glossTokens(item.jp, "jp")
         };
       }
       const score = lang === "jp"
         ? Math.max(tokenOverlapScore(text, item.romaji), text === item.jp ? 1 : 0)
         : tokenOverlapScore(cleaned, nTarget);
-      if (score > bestScore && score >= 0.88) {
-        bestScore = score;
-        bestFuzzy = item;
-      }
+      if (score > bestScore && score >= 0.88) { bestScore = score; bestFuzzy = item; }
     }
 
-    // LAYER 2: Multi-Slot Parametric Sentence Templates
+    // LAYER 2: Multi-Slot Templates (supports ID, EN, JP Kana/Kanji, AND JP Romaji + typos!)
     for (const tpl of TEMPLATES) {
-      const regexList = tpl[lang] || [];
-      for (const rx of regexList) {
+      for (const rx of (tpl[lang] || [])) {
         const m = text.match(rx);
         if (m && m[1]) {
           const built = tpl.run(m, lang, text);
           if (built) {
             return {
-              detectedLang: lang,
-              mode: `Pola Kalimat: ${tpl.name}`,
-              confidence: built.confidence || 95,
+              detectedLang: lang, mode: `Pola Kalimat: ${tpl.name}`, confidence: built.confidence || 95,
               id: built.id, en: built.en, jp: built.jp, kana: built.kana, romaji: built.romaji,
-              note: built.note || "",
-              tokens: glossTokens(built.jp, "jp")
+              note: built.note || "", tokens: glossTokens(built.jp, "jp")
             };
           }
         }
       }
     }
 
-    // LAYER 2B: High-similarity Fuzzy Sentence Match
+    // LAYER 2B: Fuzzy Sentence Match
     if (bestFuzzy) {
       return {
-        detectedLang: lang,
-        mode: bestFuzzy.source || "Kalimat Terdekat",
-        confidence: Math.round(bestScore * 100),
+        detectedLang: lang, mode: bestFuzzy.source || "Kalimat Terdekat", confidence: Math.round(bestScore * 100),
         id: bestFuzzy.id, en: bestFuzzy.en, jp: bestFuzzy.jp, kana: bestFuzzy.kana, romaji: bestFuzzy.romaji,
-        note: bestFuzzy.note || "",
-        tokens: glossTokens(bestFuzzy.jp, "jp")
+        note: bestFuzzy.note || "", tokens: glossTokens(bestFuzzy.jp, "jp")
       };
     }
 
-    // LAYER 3: Exact Single Word / Short Expression Match
+    // LAYER 3: Single Word / Expression Match (with typo tolerance)
     const singleHit = lookupSingle(text, lang);
     if (singleHit) {
-      const p = extractPrimary(singleHit);
+      const note = singleHit.correctedFrom
+        ? `Koreksi typo: "${singleHit.correctedFrom}" → "${singleHit.correctedTo}"`
+        : (singleHit.item.ex ? `Contoh: ${singleHit.item.ex.jp} (${singleHit.item.ex.id})` : "");
+      const p = extractPrimary(singleHit.item, note);
       return {
-        detectedLang: lang,
-        mode: "Kamus Kosakata",
-        confidence: 98,
+        detectedLang: lang, mode: "Kamus Kosakata", confidence: singleHit.correctedFrom ? 92 : 98,
         id: cap(p.id), en: cap(p.en), jp: p.jp, kana: p.kana, romaji: p.romaji,
-        note: singleHit.ex ? `Contoh: ${singleHit.ex.jp} (${singleHit.ex.id})` : "",
-        tokens: [{ src: text, ...p, found: true }]
+        note, tokens: [{ src: text, ...p, found: true }]
       };
     }
 
-    // LAYER 4: Smart Grammar-Aware Clause Builder Fallback
+    // LAYER 4: Clean Grammar Fallback (suggests Neural AI Offline for complex free-form sentences)
     const fb = buildGrammarFallback(text, lang);
-    const conf = fb.tokens.length ? Math.max(45, Math.round((fb.matchedCount / fb.tokens.length) * 84)) : 45;
+    const conf = fb.tokens.length ? Math.max(40, Math.round((fb.matchedCount / fb.tokens.length) * 80)) : 40;
 
     return {
       detectedLang: lang,
-      mode: "Terjemahan Tata Bahasa Offline",
+      mode: "Mode Cepat (Kamus Offline)",
       confidence: conf,
+      needsNeural: true,
       id: fb.outId, en: fb.outEn, jp: fb.outJp, kana: fb.outKana, romaji: fb.outRomaji,
-      note: fb.matchedCount < fb.tokens.length
-        ? "Beberapa istilah asing dipertahankan apa adanya dalam Katakana/nama asli."
-        : "Dirakit otomatis secara offline menggunakan kamus & aturan tata bahasa lokal.",
+      note: "Kalimat bebas ini tidak ada di pola bawaan. Aktifkan 'AI Neural Offline' di atas untuk terjemahan kalimat bebas yang natural 100% offline.",
       tokens: fb.tokens
     };
   }
@@ -1501,12 +1554,8 @@
       if (jlptFilter && jlptFilter !== "ALL" && v.jlpt !== jlptFilter) return false;
       if (!q) return true;
       return (
-        norm(v.id).includes(q) ||
-        norm(v.en).includes(q) ||
-        norm(v.romaji).includes(q) ||
-        v.jp.includes(query.trim()) ||
-        v.kana.includes(query.trim()) ||
-        (qHira && v.kana.includes(qHira))
+        norm(v.id).includes(q) || norm(v.en).includes(q) || norm(v.romaji).includes(q) ||
+        v.jp.includes(query.trim()) || v.kana.includes(query.trim()) || (qHira && v.kana.includes(qHira))
       );
     });
   }
@@ -1514,16 +1563,12 @@
   function searchKanji(query, jlptFilter) {
     const data = (global.KOTOBA_DATA && global.KOTOBA_DATA.kanji) || [];
     const q = norm(query);
-
     return data.filter((k) => {
       if (jlptFilter && jlptFilter !== "ALL" && k.jlpt !== jlptFilter) return false;
       if (!q) return true;
       return (
-        k.char.includes(query.trim()) ||
-        norm(k.id).includes(q) ||
-        norm(k.en).includes(q) ||
-        norm(k.on).includes(q) ||
-        norm(k.kun).includes(q) ||
+        k.char.includes(query.trim()) || norm(k.id).includes(q) || norm(k.en).includes(q) ||
+        norm(k.on).includes(q) || norm(k.kun).includes(q) ||
         k.compounds.some((c) => c.toLowerCase().includes(q) || c.includes(query.trim()))
       );
     });
@@ -1544,9 +1589,7 @@
       }
     },
     pickVoice(langCode) {
-      if (!this.voices.length && this.supported) {
-        this.voices = window.speechSynthesis.getVoices() || [];
-      }
+      if (!this.voices.length && this.supported) this.voices = window.speechSynthesis.getVoices() || [];
       const prefix = langCode.split("-")[0].toLowerCase();
       return (
         this.voices.find((v) => v.lang.toLowerCase().startsWith(langCode.toLowerCase()) && v.localService) ||
@@ -1580,6 +1623,6 @@
 
   global.KotobaEngine = {
     initIndices, detectLang, translate, searchVocab, searchKanji,
-    kanaToRomaji, romajiToKana, kataToHira, hiraToKata, TTS
+    kanaToRomaji, romajiToKana, kataToHira, hiraToKata, glossTokens, TTS
   };
 })(window);

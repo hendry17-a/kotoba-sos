@@ -1,4 +1,4 @@
-const CACHE_NAME = "kotoba-sos-v2";
+const CACHE_NAME = "kotoba-sos-v3";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -6,6 +6,7 @@ const PRECACHE_ASSETS = [
   "./manifest.webmanifest",
   "./data/dataset.js",
   "./js/engine.js",
+  "./js/neural.js",
   "./js/app.js",
   "./icons/icon.svg",
   "./icons/icon-192.png",
@@ -32,9 +33,12 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Cache-first strategy: 100% offline-resilient, zero network dependency after first load
+// Cache-first for same-origin app shell; let cross-origin AI model CDN requests use Transformers.js CacheStorage directly
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;

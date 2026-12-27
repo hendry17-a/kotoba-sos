@@ -9,6 +9,7 @@ html = open(f"{base}/index.html", encoding="utf-8").read()
 css = open(f"{base}/styles.css", encoding="utf-8").read()
 data_js = open(f"{base}/data/dataset.js", encoding="utf-8").read()
 engine_js = open(f"{base}/js/engine.js", encoding="utf-8").read()
+neural_js = open(f"{base}/js/neural.js", encoding="utf-8").read()
 app_js = open(f"{base}/js/app.js", encoding="utf-8").read()
 icon_svg = open(f"{base}/icons/icon.svg", encoding="utf-8").read()
 icon_png_b64 = base64.b64encode(open(f"{base}/icons/icon-192.png", "rb").read()).decode("ascii")
@@ -27,6 +28,7 @@ standalone = standalone.replace(
 standalone = standalone.replace('<link rel="stylesheet" href="./styles.css" />', f"<style>\n{css}\n</style>")
 standalone = standalone.replace('<script src="./data/dataset.js"></script>', f"<script>\n{data_js}\n</script>")
 standalone = standalone.replace('<script src="./js/engine.js"></script>', f"<script>\n{engine_js}\n</script>")
+standalone = standalone.replace('<script src="./js/neural.js"></script>', f"<script>\n{neural_js}\n</script>")
 standalone = standalone.replace('<script src="./js/app.js"></script>', f"<script>\n{app_js}\n</script>")
 
 out_path = f"{base}/kotoba-sos-standalone.html"

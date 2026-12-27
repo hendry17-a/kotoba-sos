@@ -230,20 +230,45 @@
     });
   }
 
-  function runTranslate() {
-    const raw = translateInput.value.trim();
-    if (!raw) {
-      translateOutput.style.display = "none";
+  const Neural = window.KotobaNeural;
+
+  function updateAiModeUI() {
+    const badge = document.getElementById("aiModeBadge");
+    const btn = document.getElementById("toggleAiBtn");
+    if (!badge || !btn || !Neural) return;
+    const on = Neural.isEnabled();
+    badge.textContent = on ? "Aktif" : "Nonaktif";
+    badge.className = "badge " + (on ? "badge-green" : "badge-neutral");
+    btn.textContent = on ? "Matikan AI" : "Aktifkan AI";
+    btn.classList.toggle("btn-primary", on);
+  }
+
+  function showAiProgress(text, percent) {
+    const wrap = document.getElementById("aiProgressWrap");
+    const txt = document.getElementById("aiProgressText");
+    const bar = document.getElementById("aiProgressBar");
+    if (!wrap || !txt || !bar) return;
+    if (!text) {
+      wrap.style.display = "none";
       return;
     }
-    const res = Engine.translate(raw, state.sourceLang);
-    if (!res) return;
+    wrap.style.display = "block";
+    txt.textContent = text;
+    bar.style.width = `${Math.max(5, Math.min(100, percent || 10))}%`;
+  }
 
-    // Save history
-    state.history = [raw, ...state.history.filter((x) => x !== raw)].slice(0, 8);
-    saveJSON(STORAGE_HIST, state.history);
-    renderHistory();
+  const toggleAiBtn = document.getElementById("toggleAiBtn");
+  if (toggleAiBtn && Neural) {
+    toggleAiBtn.addEventListener("click", () => {
+      const next = !Neural.isEnabled();
+      Neural.setEnabled(next);
+      updateAiModeUI();
+      showToast(next ? "AI Neural Offline aktif — akan otomatis dipakai untuk kalimat bebas" : "AI Neural dimatikan (Mode Cepat aktif)");
+      if (next && translateInput.value.trim()) runTranslate();
+    });
+  }
 
+  function renderTranslateResult(res) {
     const langNames = { id: "Indonesia", en: "English", jp: "日本語" };
     const savedNow = isSaved(res.jp);
 
@@ -332,6 +357,50 @@
     translateOutput.querySelectorAll("[data-speak-jp]").forEach((btn) => {
       btn.addEventListener("click", () => speakText(btn.dataset.speakJp, "ja-JP", 0.85));
     });
+  }
+
+  let translateReqId = 0;
+  async function runTranslate() {
+    const raw = translateInput.value.trim();
+    if (!raw) {
+      translateOutput.style.display = "none";
+      showAiProgress(null);
+      return;
+    }
+    const myReq = ++translateReqId;
+    const instantRes = Engine.translate(raw, state.sourceLang);
+    if (!instantRes) return;
+
+    state.history = [raw, ...state.history.filter((x) => x !== raw)].slice(0, 8);
+    saveJSON(STORAGE_HIST, state.history);
+    renderHistory();
+
+    renderTranslateResult(instantRes);
+
+    // If AI Neural Offline is enabled and sentence is free-form (or low confidence < 95), run on-device OPUS-MT!
+    if (Neural && Neural.isEnabled() && (instantRes.needsNeural || instantRes.confidence < 95)) {
+      try {
+        showAiProgress("Memproses dengan AI Neural Offline...", 15);
+        const neuralRes = await Neural.translateNeural(raw, instantRes.detectedLang, (ev) => {
+          if (myReq !== translateReqId) return;
+          if (ev.status === "downloading") {
+            showAiProgress(`Mengunduh model ${ev.label}: ${ev.percent}%`, ev.percent);
+          } else {
+            showAiProgress(`Menerjemahkan (${ev.label})...`, 95);
+          }
+        });
+        if (myReq === translateReqId && neuralRes) {
+          renderTranslateResult(neuralRes);
+          renderAiModelList();
+        }
+        showAiProgress(null);
+      } catch (err) {
+        showAiProgress(null);
+        showToast("AI Neural butuh unduh model sekali via Wi-Fi dulu.");
+      }
+    } else {
+      showAiProgress(null);
+    }
   }
 
   document.getElementById("runTranslateBtn").addEventListener("click", runTranslate);
@@ -710,10 +779,47 @@
     const idVoice = Engine.TTS.pickVoice("id-ID");
 
     box.innerHTML = `
-      <div>• <strong>Database Tersimpan Lokal:</strong> ${Data.vocab.length} kosakata, ${Data.kanji.length} Kanji, ${Data.phrases.length} frasa darurat + 22 pola terjemahan kalimat.</div>
+      <div>• <strong>Database Tersimpan Lokal:</strong> ${Data.vocab.length} kosakata, ${Data.kanji.length} Kanji, ${Data.phrases.length} frasa darurat + 40+ pola kalimat + koreksi typo otomatis.</div>
       <div>• <strong>Status Jaringan:</strong> ${navigator.onLine ? "Online (tetap berjalan lokal tanpa kuota)" : "Offline / Tanpa Sinyal — Semua fitur tetap aktif 100%!"}</div>
       <div>• <strong>Suara TTS Perangkat:</strong> JP (${jaVoice ? esc(jaVoice.name) : "Default sistem"}), EN (${enVoice ? esc(enVoice.name) : "Default sistem"}), ID (${idVoice ? esc(idVoice.name) : "Default sistem"}).</div>
     `;
+    renderAiModelList();
+  }
+
+  function renderAiModelList() {
+    const list = document.getElementById("aiModelList");
+    if (!list || !Neural) return;
+    const cached = Neural.getCachedMap();
+    list.innerHTML = Object.entries(Neural.MODELS).map(([key, meta]) => `
+      <div class="card-subtle" style="padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div>
+          <div style="font-size:13.5px;font-weight:700;">${esc(meta.label)}</div>
+          <div style="font-size:11.5px;color:var(--text-muted);">${esc(meta.size)} · ${cached[key] ? "✓ Sudah terunduh (Siap Offline)" : "Belum diunduh"}</div>
+        </div>
+        <button type="button" class="btn btn-sm ${cached[key] ? "" : "btn-primary"}" data-dl-model="${esc(key)}">${cached[key] ? "Siap ✓" : "Unduh"}</button>
+      </div>
+    `).join("");
+
+    list.querySelectorAll("[data-dl-model]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const key = btn.dataset.dlModel;
+        btn.disabled = true;
+        btn.textContent = "0%";
+        try {
+          await Neural.downloadPair(key, (ev) => {
+            if (ev.status === "downloading") btn.textContent = `${ev.percent}%`;
+          });
+          Neural.setEnabled(true);
+          updateAiModeUI();
+          renderAiModelList();
+          showToast(`Model ${Neural.MODELS[key].label} siap dipakai offline!`);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Coba Lagi";
+          showToast("Gagal mengunduh model — pastikan terhubung Wi-Fi.");
+        }
+      });
+    });
   }
 
   function renderSaved() {
@@ -772,6 +878,7 @@
   );
 
   // Initial Render
+  updateAiModeUI();
   updateNetworkUI();
   renderHistory();
   renderDictionary();

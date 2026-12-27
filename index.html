@@ -75,15 +75,31 @@
             </button>
           </div>
 
+          <div class="card-subtle" style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:13px;font-weight:700;">AI Neural Offline <span id="aiModeBadge" class="badge badge-neutral" style="margin-left:4px;">Nonaktif</span></div>
+                <div style="font-size:11.5px;color:var(--text-muted);">Terjemahan kalimat bebas (unduh model AI sekali lewat Wi-Fi, ~100 MB/arah).</div>
+              </div>
+              <button id="toggleAiBtn" class="btn btn-sm" type="button">Aktifkan AI</button>
+            </div>
+            <div id="aiProgressWrap" style="display:none;font-size:12px;color:var(--accent-indigo);">
+              <div id="aiProgressText">Menyiapkan model AI...</div>
+              <div style="height:6px;background:var(--border);border-radius:999px;overflow:hidden;margin-top:4px;">
+                <div id="aiProgressBar" style="height:100%;width:0%;background:var(--accent-indigo);transition:width 0.2s;"></div>
+              </div>
+            </div>
+          </div>
+
           <div>
             <p class="section-label">Coba Cepat</p>
             <div class="quick-chips" id="quickPrompts">
-              <button type="button" class="quick-chip" data-text="Di mana rumah sakit terdekat?">Di mana rumah sakit?</button>
+              <button type="button" class="quick-chip" data-text="Bagaimana cuaca di Hokkaido hari ini?">Cuaca Hokkaido</button>
+              <button type="button" class="quick-chip" data-text="Kore wa butaniku desu ka?">Kore wa butaniku desu ka?</button>
               <button type="button" class="quick-chip" data-text="Saya tidak bisa makan daging babi">Tanpa daging babi</button>
               <button type="button" class="quick-chip" data-text="Saya alergi udang">Alergi udang</button>
               <button type="button" class="quick-chip" data-text="I lost my passport">Lost passport</button>
               <button type="button" class="quick-chip" data-text="駅はどこですか？">駅はどこですか？</button>
-              <button type="button" class="quick-chip" data-text="Berapa harga payung?">Berapa harga payung?</button>
             </div>
           </div>
         </div>
@@ -226,6 +242,14 @@
         </div>
 
         <div class="card">
+          <p class="section-label">Paket Model AI Neural Offline (Opsional)</p>
+          <p style="font-size:13px;color:var(--text-secondary);margin:0 0 10px;">
+            Unduh sekali lewat Wi-Fi untuk menerjemahkan <strong>kalimat bebas apa pun</strong> 100% tanpa sinyal di Safari iPhone.
+          </p>
+          <div id="aiModelList" class="list-stack" style="gap:8px;"></div>
+        </div>
+
+        <div class="card">
           <p class="section-label">Cara Pasang 100% Offline di iPhone (iOS)</p>
           <ol class="guide-list">
             <li>Buka aplikasi ini di <strong>Safari</strong> di iPhone saat masih ada internet (sekali saja).</li>
@@ -293,6 +317,7 @@
 
   <script src="./data/dataset.js"></script>
   <script src="./js/engine.js"></script>
+  <script src="./js/neural.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>
